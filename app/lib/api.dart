@@ -49,6 +49,10 @@ class MedVerifyApi {
 
   static const _timeout = Duration(seconds: 10);
 
+  // A scan usually answers in a few seconds. When the fixed checks find no
+  // answer, the server's AI agent searches the web, which can take a minute.
+  static const _scanTimeout = Duration(seconds: 90);
+
   /// Parse a scanned payload. Does not verify it — that arrives in Phase 2.
   Future<ParsedCode> parse(String payload, String symbology) async {
     final res = await _client
@@ -77,9 +81,10 @@ class MedVerifyApi {
   /// `location` and `phoneId` let the server spot a copied code: one code
   /// scanned in several places, or by many phones. Both may be null.
   /// `printedBatch` is the batch number the person typed in after scanning a
-  /// plain barcode, which carries none of its own.
+  /// plain barcode, which carries none of its own; `printedName` is the
+  /// medicine's name from the pack, which a barcode does not carry either.
   Future<ScanVerdict> scan(String payload, String symbology,
-      {Location? location, String? phoneId, String? printedBatch}) async {
+      {Location? location, String? phoneId, String? printedBatch, String? printedName}) async {
     final res = await _client
         .post(
           Uri.parse('$baseUrl/scan'),
@@ -90,9 +95,10 @@ class MedVerifyApi {
             'location': location == null ? null : {'lat': location.lat, 'lon': location.lon},
             'device_id': phoneId,
             'printed_batch': printedBatch,
+            'printed_name': printedName,
           }),
         )
-        .timeout(_timeout);
+        .timeout(_scanTimeout);
 
     // 422: not a code we can read. The server's reason is technical (it quotes
     // the raw code), so the user gets a plain sentence instead.

@@ -90,6 +90,24 @@ class _Banner extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // The verdict itself, in a word or two, before anything else.
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: style.onColor.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              style.label,
+              style: TextStyle(
+                color: style.onColor,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.1,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Icon(style.icon, color: style.onColor, size: 30),
@@ -331,14 +349,20 @@ class _AgentBlock extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 6, right: 8),
+                  // Green speaks for the pack, red against it, amber is a caution.
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5, right: 8),
                     child: SizedBox(
-                      width: 4,
-                      height: 4,
+                      width: 7,
+                      height: 7,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: Color(0xFFB6C1CB),
+                          color: switch (e.tone) {
+                            EvidenceTone.good => const Color(0xFF1F6B45),
+                            EvidenceTone.bad => const Color(0xFFA8372A),
+                            EvidenceTone.caution => const Color(0xFF8F6310),
+                            EvidenceTone.neutral => const Color(0xFFB6C1CB),
+                          },
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -348,10 +372,7 @@ class _AgentBlock extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          e.reading == null ? e.label : '${e.label}: ${e.reading}',
-                          style: const TextStyle(fontSize: 14),
-                        ),
+                        Text(e.title, style: const TextStyle(fontSize: 14)),
                         if (e.detail != null)
                           Text(
                             e.detail!,

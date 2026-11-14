@@ -18,9 +18,9 @@ import { webCheck } from './web-agent.js';
 
 export class VerificationUnavailable extends Error {}
 
-// web: how the web agent reaches the internet ({ open, lookUp }). Tests pass fakes.
+// web: how the web agent reaches the internet ({ open, lookUp, render, reader, agent }). Tests pass fakes.
 export function createVerifier({ db, narrator, salt, now = () => new Date(), web = {} }) {
-  return async function verify({ payload, symbology, location = null, device_id = null, printed_batch = null }) {
+  return async function verify({ payload, symbology, location = null, device_id = null, printed_batch = null, printed_name = null }) {
     let code = parseCode(payload, symbology); // throws ParseError if the code is unreadable
     // A plain barcode or a bare link carries no batch; the person may have typed the one printed on the pack.
     if (code.batch === null && printed_batch) code = { ...code, batch: printed_batch.toUpperCase() };
@@ -42,7 +42,7 @@ export function createVerifier({ db, narrator, salt, now = () => new Date(), web
       runCheck('ledger', () => ledgerCheck(code, record, isoDay(scannedAt))),
       runCheck('recall', () => recallCheck(db, code, record)),
       runCheck('anomaly', () => anomalyCheck(db, code, record, thisScan, hash)),
-      runCheck('web', () => webCheck(db, code, record, { ...web, phone: device_id })),
+      runCheck('web', () => webCheck(db, code, record, { ...web, phone: device_id, name: printed_name })),
     ]);
     if (results[0].verdict === 'ERROR') throw new VerificationUnavailable('the registry check failed');
 

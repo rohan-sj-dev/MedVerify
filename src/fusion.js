@@ -30,6 +30,16 @@ export function fuse(results, { scheme, unitLevel }) {
   //    Pass on what the web agent learnt: which medicine the barcode belongs to,
   //    and whether the batch typed in is on CDSCO's lists.
   if (scheme === 'GTIN_ONLY' || (ledger?.verdict === 'INSUFFICIENT_DATA' && !unknownProduct)) {
+    // The maker's own website lists the batch printed on the pack: the batch is
+    // real. That is as far as a barcode goes, so the confidence stays low, like
+    // a registered batch-level code's.
+    if (web?.verdict === 'OK' && web.evidence[0]?.signal === 'link_confirms') {
+      return decide('GENUINE', 0.5, web, [
+        'This confirms the batch, not this pack: every pack of a batch carries the same barcode and batch number, and counterfeiters copy both. Check the packaging carefully too.',
+        "It rests on a website, so make sure it is the manufacturer's own site.",
+        ...web.evidence.slice(1).map((e) => `${e.detail}.`),
+      ]);
+    }
     return decide('NOT_SERIALIZED', 0, ledger, (web?.evidence ?? []).map((e) => `${e.detail}.`));
   }
 

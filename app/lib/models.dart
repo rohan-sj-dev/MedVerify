@@ -49,7 +49,35 @@ class Evidence {
     if (value == null) return null;
     return unit == null ? '$value' : '$value $unit';
   }
+
+  // What the web check found, in plain words. Its `value` is a web address or
+  // a count, which says nothing to a patient; `detail` carries the sentence.
+  static const _webTitles = {
+    'link_confirms': ("The maker's website confirms it", EvidenceTone.good),
+    'link_denies': ("The maker's website says it is not genuine", EvidenceTone.bad),
+    'link_batch_differs': ("The batch does not match the maker's record", EvidenceTone.bad),
+    'link_checked_before': ('The maker says this code was checked before', EvidenceTone.caution),
+    'link_missing': ("Not found on the maker's website", EvidenceTone.neutral),
+    'link_shows': ('The website shows a batch to compare', EvidenceTone.neutral),
+    'link_failed': ('The website could not be opened', EvidenceTone.neutral),
+    'agent_found_nothing': ("The AI web agent found no page from the maker", EvidenceTone.neutral),
+    'regulator_alert': ('Flagged by CDSCO', EvidenceTone.bad),
+    'alert_batch_only': ('This batch number is in a CDSCO alert', EvidenceTone.caution),
+    'web_alerts': ("CDSCO's alert lists", EvidenceTone.neutral),
+    'barcode_product': ('The medicine this barcode belongs to', EvidenceTone.neutral),
+    'barcode_unknown': ('Barcode not recognised', EvidenceTone.neutral),
+    'barcode_failed': ('The barcode could not be looked up', EvidenceTone.neutral),
+  };
+
+  /// The line shown for this evidence: plain words for the web check's
+  /// findings, the signal's name and reading for the rest.
+  String get title => _webTitles[signal]?.$1 ?? (reading == null ? label : '$label: $reading');
+
+  /// Whether this evidence speaks for the pack, against it, or neither.
+  EvidenceTone get tone => _webTitles[signal]?.$2 ?? EvidenceTone.neutral;
 }
+
+enum EvidenceTone { good, bad, caution, neutral }
 
 class AgentResult {
   const AgentResult({
@@ -192,6 +220,15 @@ class ScanVerdict {
   List<Evidence> get reasons => [for (final a in agents) ...a.evidence];
 
   bool get anyAgentAbstained => agents.any((a) => a.abstained);
+
+  /// Some evidence speaks against the pack, or urges care, without deciding the verdict.
+  bool get hasCaution => reasons.any((e) => e.tone == EvidenceTone.bad || e.tone == EvidenceTone.caution);
+
+  /// A GENUINE verdict that rests on the maker's website, not on the MedVerify
+  /// registry. The result screen must say which.
+  bool get confirmedByWeb =>
+      agents.any((a) => a.agent == 'ledger' && a.abstained) &&
+      agents.any((a) => a.agent == 'web' && a.evidence.any((e) => e.signal == 'link_confirms'));
 }
 
 /// Response of `POST /parse`. Used by the scan screen before a verdict exists.

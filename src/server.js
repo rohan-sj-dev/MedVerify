@@ -13,7 +13,9 @@ import { CASES, fixture } from './fixtures/verdicts.js';
 import { narratorFromEnv } from './narrator.js';
 import { ParseError, isoDate, parseCode, serialHash } from './parsers/index.js';
 import { VerificationUnavailable, createVerifier } from './verify.js';
-import { browserPath, closeBrowser, renderPage } from './web/browser.js';
+import { webAgentFromEnv } from './web/agent.js';
+import { browserPath, closeBrowser, renderPage, typeIntoPage } from './web/browser.js';
+import { fetchPage } from './web/link.js';
 import { readerFromEnv } from './web/reader.js';
 import { refreshAlerts } from './web/refresh.js';
 
@@ -111,12 +113,15 @@ export function buildServer({ verify = null, log = console } = {}) {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))) {
   const db = await openDatabase(process.env.DB_DIR ?? '.data/pglite');
   const narrator = narratorFromEnv();
-  // The web agent opens pages that need JavaScript in Chrome or Edge, if this machine has one,
-  // and lets Claude read pages its rules can't, if an API key is set.
+  // The web agent opens pages that need JavaScript in Chrome or Edge, if this machine has one.
+  // If an API key is set, Claude reads the pages its rules can't, and an AI agent
+  // (Claude with a browser) takes over when the fixed steps find no answer.
   const reader = readerFromEnv();
   const render = browserPath() ? renderPage : null;
-  const verify = createVerifier({ db, narrator, salt: SERIAL_SALT, web: { render, reader } });
-  console.log(`web agent: browser ${browserPath() ?? 'none (set CHROME_PATH)'} · pages read by ${reader.usesClaude ? 'rules, then Claude' : 'rules only'}`);
+  const agent = webAgentFromEnv({ open: fetchPage, render, type: render ? typeIntoPage : null });
+  const verify = createVerifier({ db, narrator, salt: SERIAL_SALT, web: { render, reader, agent } });
+  console.log(`web agent: browser ${browserPath() ?? 'none (set CHROME_PATH)'} · pages read by ${reader.usesClaude ? 'rules, then Claude' : 'rules only'}`
+    + ` · AI agent ${agent ? 'on' : 'off (set ANTHROPIC_API_KEY)'}`);
 
   const { rows } = await db.query('SELECT count(*)::int AS units FROM units');
   console.log(`registry: ${rows[0].units} units · explanations: ${narrator.source}`);

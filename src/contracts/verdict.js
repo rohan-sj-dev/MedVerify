@@ -141,6 +141,8 @@ export const ScanRequest = z.object({
   photo_count: z.number().int().nonnegative().default(0),
   /** The batch number printed on the pack, typed in by the person when the code carries none. Letters, digits, - / . only. */
   printed_batch: z.string().trim().max(30).regex(/^[A-Za-z0-9][A-Za-z0-9 ./-]*$/).nullable().default(null),
+  /** The medicine's name as printed on the pack, typed in after a plain barcode, which names nothing. Same characters, and + &. */
+  printed_name: z.string().trim().max(40).regex(/^[A-Za-z0-9][A-Za-z0-9 .+&/-]*$/).nullable().default(null),
 });
 
 /** The request body of `POST /parse`. */

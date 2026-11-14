@@ -5,6 +5,8 @@
 /// waits for "Scan again" instead of retrying the same code in a loop.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -29,6 +31,8 @@ class _ScanScreenState extends State<ScanScreen> {
 
   bool _paused = false; // true while a code is being checked, or an error is showing
   bool _checking = false; // true while waiting for the server
+  bool _slow = false; // true once the server has taken long enough to be searching the web
+  Timer? _slowTimer;
   String? _error;
 
   // Fetched as soon as the scanner opens, so they are ready by the time a
@@ -38,6 +42,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
   @override
   void dispose() {
+    _slowTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -74,34 +79,43 @@ class _ScanScreenState extends State<ScanScreen> {
 
     try {
       // A plain barcode, or a QR code that is only a web link, carries no
-      // batch number. Ask for the one printed on the pack, so the server can
-      // look for it on the maker's website and in CDSCO's alerts.
+      // batch number, and a barcode no name either. Ask for what is printed on
+      // the pack, so the server can look for it on the maker's website and in
+      // CDSCO's alerts.
       final raw = barcode.rawValue!.trim();
       final bareLink = RegExp(r'^https?://', caseSensitive: false).hasMatch(raw) && !raw.contains('?');
-      String? batch;
-      if (barcode.format == BarcodeFormat.ean13 || bareLink) {
+      final plainBarcode = barcode.format == BarcodeFormat.ean13;
+      _Printed? printed;
+      if (plainBarcode || bareLink) {
         setState(() => _checking = false);
-        batch = await showDialog<String>(
+        printed = await showDialog<_Printed>(
           context: context,
           barrierDismissible: false,
-          builder: (_) => _BatchDialog(
+          builder: (_) => _PrintedDialog(
+            askName: plainBarcode,
             why: bareLink
                 ? "This QR code opens a website. If the pack shows a batch number (B.No.), type it to "
                     'check it against what the website says. You can skip this.'
-                : 'This barcode names the medicine, not the batch. Type the batch number printed '
-                    'near it (B.No.) to check it against CDSCO alerts.',
+                : 'A barcode is the same on every pack, so it cannot be checked alone. Type the batch number '
+                    "(B.No.) and the name printed on the pack to check them against CDSCO alerts and the maker's website.",
           ),
         );
         if (!mounted) return;
         setState(() => _checking = true);
       }
 
+      // After a few seconds, say why it is taking long.
+      _slowTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _slow = true);
+      });
+
       final verdict = await widget.api.scan(
         barcode.rawValue!,
         _symbologyOf(barcode.format),
         location: await _where,
         phoneId: await _phone,
-        printedBatch: batch,
+        printedBatch: printed?.batch,
+        printedName: printed?.name,
       );
       if (!mounted) return;
 
@@ -122,7 +136,13 @@ class _ScanScreenState extends State<ScanScreen> {
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not reach the server at ${widget.api.baseUrl}.');
     } finally {
-      if (mounted) setState(() => _checking = false);
+      _slowTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _checking = false;
+          _slow = false;
+        });
+      }
     }
   }
 
@@ -178,7 +198,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 bottom: 28,
                 child: _error != null
                     ? _ErrorCard(message: _error!, onScanAgain: _scanAgain)
-                    : _Hint(checking: _checking),
+                    : _Hint(checking: _checking, slow: _slow),
               ),
             ],
           );
@@ -188,36 +208,44 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 }
 
-/// Asks for the batch number printed on the strip ("B.No. ROM401I").
-/// Returns it, or null if the person skips.
-class _BatchDialog extends StatefulWidget {
-  const _BatchDialog({required this.why});
+/// What the person typed from the pack. Either may be null.
+typedef _Printed = ({String? batch, String? name});
 
-  final String why; // why the batch is needed, for this kind of code
+/// Asks for the batch number printed on the strip ("B.No. ROM401I") and, for a
+/// plain barcode, the medicine's name. Returns them, or null if the person skips.
+class _PrintedDialog extends StatefulWidget {
+  const _PrintedDialog({required this.why, required this.askName});
+
+  final String why; // why this is needed, for this kind of code
+  final bool askName; // a barcode names no medicine; a QR code's website does
 
   @override
-  State<_BatchDialog> createState() => _BatchDialogState();
+  State<_PrintedDialog> createState() => _PrintedDialogState();
 }
 
-class _BatchDialogState extends State<_BatchDialog> {
-  final _text = TextEditingController();
+class _PrintedDialogState extends State<_PrintedDialog> {
+  final _batch = TextEditingController();
+  final _name = TextEditingController();
 
   @override
   void dispose() {
-    _text.dispose();
+    _batch.dispose();
+    _name.dispose();
     super.dispose();
   }
 
-  // Only what a batch number can contain, starting with a letter or digit.
-  String? get _batch {
-    final batch = _text.text.trim().replaceFirst(RegExp(r'^[^A-Za-z0-9]+'), '');
-    return batch.isEmpty ? null : batch.toUpperCase();
+  // Only what a batch number or name can contain, starting with a letter or digit.
+  static String? _clean(String text) {
+    final clean = text.trim().replaceFirst(RegExp(r'^[^A-Za-z0-9]+'), '');
+    return clean.isEmpty ? null : clean;
   }
+
+  _Printed get _typed => (batch: _clean(_batch.text)?.toUpperCase(), name: _clean(_name.text));
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Batch number'),
+      title: Text(widget.askName ? 'From the pack' : 'Batch number'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -225,30 +253,45 @@ class _BatchDialogState extends State<_BatchDialog> {
           Text(widget.why),
           const SizedBox(height: 12),
           TextField(
-            controller: _text,
+            controller: _batch,
             autofocus: true,
             textCapitalization: TextCapitalization.characters,
+            textInputAction: widget.askName ? TextInputAction.next : TextInputAction.done,
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9./ -]')),
               LengthLimitingTextInputFormatter(30),
             ],
-            decoration: const InputDecoration(hintText: 'e.g. ROM401I', border: OutlineInputBorder()),
-            onSubmitted: (_) => Navigator.of(context).pop(_batch),
+            decoration: const InputDecoration(labelText: 'Batch number', hintText: 'e.g. ROM401I', border: OutlineInputBorder()),
+            onSubmitted: widget.askName ? null : (_) => Navigator.of(context).pop(_typed),
           ),
+          if (widget.askName) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _name,
+              textCapitalization: TextCapitalization.words,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9.+&/ -]')),
+                LengthLimitingTextInputFormatter(40),
+              ],
+              decoration: const InputDecoration(labelText: 'Medicine name', hintText: 'e.g. Itromed 200', border: OutlineInputBorder()),
+              onSubmitted: (_) => Navigator.of(context).pop(_typed),
+            ),
+          ],
         ],
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Skip')),
-        FilledButton(onPressed: () => Navigator.of(context).pop(_batch), child: const Text('Check')),
+        FilledButton(onPressed: () => Navigator.of(context).pop(_typed), child: const Text('Check')),
       ],
     );
   }
 }
 
 class _Hint extends StatelessWidget {
-  const _Hint({required this.checking});
+  const _Hint({required this.checking, required this.slow});
 
   final bool checking;
+  final bool slow; // the server is taking long: its AI agent is searching the web
 
   @override
   Widget build(BuildContext context) {
@@ -269,9 +312,15 @@ class _Hint extends StatelessWidget {
             ),
             const SizedBox(width: 10),
           ],
-          Text(
-            checking ? 'Checking…' : 'Fit the code on the box inside the square',
-            style: const TextStyle(color: Colors.white, fontSize: 13.5),
+          Flexible(
+            child: Text(
+              !checking
+                  ? 'Fit the code on the box inside the square'
+                  : slow
+                      ? 'Searching the web for this pack. This can take a minute…'
+                      : 'Checking…',
+              style: const TextStyle(color: Colors.white, fontSize: 13.5),
+            ),
           ),
         ],
       ),

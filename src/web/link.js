@@ -90,6 +90,30 @@ export function pageText(html) {
     .toUpperCase();
 }
 
+// A link as written in a page ("/batch", "//cdn.example/x.csv") -> its full address, or null.
+function absoluteFrom(here, href) {
+  try {
+    return new URL(href.replace(/\\u002F/gi, '/'), here).href;
+  } catch {
+    return null;
+  }
+}
+
+// Every web link on a page with the words it is shown with, links on the
+// same site first: [{ url, label }]. For the AI agent, which chooses among them.
+export function pageLinks(page, max = 40) {
+  const here = new URL(page.url);
+  const links = new Map();
+  for (const [, href, inner] of page.html.matchAll(/<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const url = absoluteFrom(here, href)?.split('#')[0];
+    if (!url || !/^https?:/.test(url) || url === here.href || links.has(url)) continue;
+    links.set(url, pageText(inner).slice(0, 60));
+  }
+  const all = [...links].map(([url, label]) => ({ url, label }));
+  const sameSite = (l) => new URL(l.url).hostname === here.hostname;
+  return [...all.filter(sameSite), ...all.filter((l) => !sameSite(l))].slice(0, max);
+}
+
 // Where on a maker's page the batch list may be. Makers rarely put it on the
 // page the QR code opens: Neurobion's QR opens its home page, which links to
 // "/en-in/product-batch-info", which loads the list from a CSV file.
@@ -98,13 +122,7 @@ export function pageText(html) {
 //   files: data files (.csv, .txt) mentioned anywhere in the page
 export function findLeads(page) {
   const here = new URL(page.url);
-  const absolute = (href) => {
-    try {
-      return new URL(href.replace(/\u002F/gi, '/'), here).href;
-    } catch {
-      return null;
-    }
-  };
+  const absolute = (href) => absoluteFrom(here, href);
   const hrefs = [...page.html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map((m) => absolute(m[1])?.split('#')[0]);
   const pages = hrefs.filter((u) => u && new URL(u).hostname === here.hostname && /batch|authentic|verif/i.test(new URL(u).pathname));
   const files = [...page.html.matchAll(/((?:https?:)?\/\/[^"'\s<>()]+?\.(?:csv|txt))(?=["'\s<>?)]|$)/gi)].map((m) => absolute(m[1]));

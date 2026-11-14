@@ -12,6 +12,10 @@
 //      CSV file. Pages that fill themselves in with JavaScript are opened in
 //      a headless browser (web/browser.js); what they say is read by rules,
 //      or by Claude when the rules can't tell (web/reader.js).
+//   3. When none of that gives an answer, or the pack has no link at all,
+//      hands over to an AI agent (web/agent.js): Claude, which can open
+//      pages, type the batch into a maker's batch checker and search the web
+//      for the maker's verification page, and must quote what it finds.
 //   2. Searches CDSCO's lists of batches found spurious (fake) or not of
 //      standard quality. Those lists are downloaded ahead of time
 //      (src/web/refresh.js), so this search is instant.
@@ -50,8 +54,9 @@ const wholeWord = (text, word) => asWord(word).test(text);
  * @param record  the registry lookup verify.js already did; only record.drug is used, for the name
  * @param web     how to open a page (plainly, or in a browser), read it, and look up a barcode;
  *                tests pass fakes so they never use the internet. No `render`: no browser is used.
+ *                No `agent`: no AI agent is asked. `name` is the medicine name the person typed, if any.
  */
-export async function webCheck(db, code, { drug }, { open = fetchPage, lookUp = lookUpBarcode, render = null, reader = RULES_ONLY, phone = null } = {}) {
+export async function webCheck(db, code, { drug }, { open = fetchPage, lookUp = lookUpBarcode, render = null, reader = RULES_ONLY, agent = null, phone = null, name = null } = {}) {
   const batch = code.batch?.toUpperCase().trim() || null;
   const gtin = code.gtin?.replace(/^0+/, '') || null; // the barcode number, as a page would print it
 
@@ -60,21 +65,30 @@ export async function webCheck(db, code, { drug }, { open = fetchPage, lookUp = 
   const nameInCode = nameWords(code.extra?.brand, code.extra?.generic).length > 0;
   const barcode = gtin && !nameInCode && !drug ? await checkBarcode(gtin, lookUp) : null;
 
-  // The name, from the first place that has one: the QR code, the barcode database, the registry.
+  // The name, from the first place that has one: the QR code, the barcode
+  // database, the registry, or what the person typed from the pack.
   const words = [
     nameWords(code.extra?.brand, code.extra?.generic),
     barcode?.words ?? [],
     nameWords(drug?.brand_name, drug?.salt),
+    nameWords(name),
   ].find((w) => w.length > 0) ?? [];
 
-  const link = await checkLink(code, { batch, words, gtin, open, render, reader, phone });
+  // 1. The link in the code. With no link (a plain barcode), the AI agent
+  //    searches for the maker's own batch checker instead.
+  const address = linkIn(code);
+  const link = address
+    ? await checkLink(address, { batch, words, gtin, open, render, reader, agent, phone })
+    : await searchWeb({ batch, words, gtin, agent, phone });
   // A verification page often shows the batch and name itself; search CDSCO's lists for those too.
   const alerts = await searchAlerts(db, batch ?? link?.batch ?? null, words.length ? words : nameWords(link?.product));
-  const evidence = [barcode?.note, link?.note, ...alerts.evidence].filter(Boolean);
+  // The evidence that decides comes first: it is what the person is told.
+  const decides = ['link_confirms', 'link_denies', 'link_batch_differs'].includes(link?.note.signal);
+  const evidence = (decides ? [link.note, barcode?.note, ...alerts.evidence] : [barcode?.note, link?.note, ...alerts.evidence]).filter(Boolean);
 
   // A regulator alert outranks anything the pack's own link says.
   if (alerts.verdict === 'RECALLED') return { ...alerts, evidence: [...alerts.evidence, barcode?.note, link?.note].filter(Boolean) };
-  // The pack's own verification page says no, or shows another batch: the pack disagrees with its record.
+  // The maker's own page says no, or shows another batch: the pack disagrees with its record.
   if (['link_denies', 'link_batch_differs'].includes(link?.note.signal)) return { verdict: 'MISMATCH', score: 1, hard_fail: false, evidence };
   if (link?.note.signal === 'link_confirms') return { verdict: 'OK', score: 0, hard_fail: false, evidence };
   return { ...alerts, evidence };
@@ -108,6 +122,7 @@ const linkIn = (code) =>
   [code.raw, ...Object.values(code.extra ?? {})].map((v) => String(v).trim()).find((v) => /^https?:\/\/\S+$/i.test(v)) ?? null;
 
 const MAX_OPENED = 4; // the QR's page plus at most three pages or files it leads to
+const DAY = 24 * 60 * 60 * 1000;
 
 // Is this batch on this page (or data file), next to this medicine's name?
 // Returns the dates printed after it, for the person to compare, or null.
@@ -151,27 +166,28 @@ async function searchSite(first, { batch, words, gtin, open }) {
 const siteOf = (page) => printed(new URL(page.url).hostname, 60); // the one thing a person can judge, so always shown
 const sameBatch = (a, b) => a.toUpperCase().replace(/[^A-Z0-9]/g, '') === b.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-// Turn what a verification page says into evidence, comparing its batch with the pack's.
-function fromReading(reading, page, batch) {
-  const site = siteOf(page);
+// Turn what a page says into evidence, comparing its batch with the pack's.
+// `where` says how the page was reached, for the sentence the person reads.
+function fromReading(reading, page, batch, where = 'The verification page this QR code opens') {
+  const source = `${where} (${siteOf(page)})`;
   const shown = reading.batch ? printed(reading.batch.toUpperCase().trim()) : null;
-  const quote = printed(reading.quote ?? (reading.says === 'genuine' ? 'genuine' : 'not genuine'), 60);
-  const by = reading.by === 'Claude' ? ' (read by Claude)' : '';
+  const quote = printed(reading.quote ?? (reading.says === 'genuine' ? 'genuine' : 'not genuine'), 80);
+  const by = reading.by && reading.by !== 'rules' ? ` (read by ${reading.by})` : '';
   const found = { batch: shown, product: reading.product };
 
   if (reading.says === 'not_genuine') {
-    return { ...found, note: note('link_denies', page.url, `The verification page this QR code opens (${site}) says "${quote}"${by}`) };
+    return { ...found, note: note('link_denies', page.url, `${source} says "${quote}"${by}`) };
   }
   // The maker counts every check, from anyone. That a code was checked before
   // is not proof of a copy; MedVerify's copy check counts the phones instead.
   if (reading.says === 'checked_before') {
     return { ...found, note: note('link_checked_before', page.url,
-      `The verification page this QR code opens (${site}) warns that this code was "${quote}"${by}. That happens when the same pack is checked again, and also when its code is copied onto other packs`) };
+      `${source} warns that this code was "${quote}"${by}. That happens when the same pack is checked again, and also when its code is copied onto other packs`) };
   }
   // A copied code shows the batch of the pack it was copied from.
   if (batch && shown && !sameBatch(batch, shown)) {
     return { ...found, note: note('link_batch_differs', page.url,
-      `The verification page this QR code opens (${site}) says this code belongs to batch ${shown}, but the pack is printed with batch ${printed(batch)}. A code copied from another pack shows that pack's batch`) };
+      `${source} says this code belongs to batch ${shown}, but the pack is printed with batch ${printed(batch)}. A code copied from another pack shows that pack's batch`) };
   }
   const details = [
     reading.product && printed(reading.product, 40),
@@ -179,15 +195,18 @@ function fromReading(reading, page, batch) {
     reading.made && `made ${printed(reading.made, 12)}`,
     reading.expires && `expires ${printed(reading.expires, 12)}`,
   ].filter(Boolean).join(', ');
+  // The maker's batch list has this batch: that confirms the batch, not this one pack.
+  if (reading.says === 'batch_listed') {
+    return { ...found, note: note('link_confirms', page.url, `${source} lists ${details}${by}. Check that these match your pack`) };
+  }
   return { ...found, note: note('link_confirms', page.url,
-    `The verification page this QR code opens (${site}) says "${quote}"${by}${details ? `: ${details}` : ''}. Check that these match your pack`) };
+    `${source} says "${quote}"${by}${details ? `: ${details}` : ''}. Check that these match your pack`) };
 }
 
 // Opening a verification page counts as a check on the maker's side, so the
 // same phone re-scanning the same pack reuses the page it saw, for a day,
 // instead of adding to the maker's count. Kept in memory only.
 const seenPages = new Map(); // "phone link" -> { page, at }
-const DAY = 24 * 60 * 60 * 1000;
 async function renderOnce(render, address, phone) {
   if (!phone) return render(address);
   const key = `${phone} ${address}`;
@@ -198,11 +217,8 @@ async function renderOnce(render, address, phone) {
   return page;
 }
 
-// Returns { note, batch, product } (batch and product as the page shows them), or null with no link.
-async function checkLink(code, { batch, words, gtin, open, render, reader, phone }) {
-  const address = linkIn(code);
-  if (!address) return null;
-
+// Returns { note, batch, product } (batch and product as the page shows them).
+async function checkLink(address, { batch, words, gtin, open, render, reader, agent, phone }) {
   let first = null;
   let problem = null;
   try {
@@ -248,15 +264,55 @@ async function checkLink(code, { batch, words, gtin, open, render, reader, phone
     return { batch, product: null, note: note('link_confirms', shown.url, `The website this QR code links to (${site}) lists batch ${printed(batch)}`) };
   }
 
+  // 4. The fixed steps found no answer. Let the AI agent look: it can follow
+  //    any link on the site, type the batch into a batch checker, and search.
+  let also = '';
+  if (agent) {
+    const found = await askAgent(agent, { address, gtin, batch, words, start: shown }, phone);
+    if (found) return fromReading(found, found.page, batch, 'A page the AI web agent found from this QR code');
+    also = '. The AI web agent also looked and found no answer';
+  }
+
   // Nothing found. With no batch to look for, say what the page shows, to compare with the pack.
   if (!batch) {
     const onPage = batchOnPage(shown.text);
     return onPage
-      ? { note: note('link_shows', shown.url, `The page this QR code links to (${site}) shows batch ${printed(onPage)}. Check that it matches the batch printed on your pack`) }
-      : { note: note('link_missing', shown.url, `The website this QR code links to (${site}) gives no answer about this pack, and no batch number was given to look for`) };
+      ? { note: note('link_shows', shown.url, `The page this QR code links to (${site}) shows batch ${printed(onPage)}. Check that it matches the batch printed on your pack${also}`) }
+      : { note: note('link_missing', shown.url, `The website this QR code links to (${site}) gives no answer about this pack, and no batch number was given to look for${also}`) };
   }
   const what = words.length ? `${printed(words.join(' '))} batch ${printed(batch)}` : `batch ${printed(batch)}`;
-  return { note: note('link_missing', shown.url, `The website this QR code links to (${site}) does not list ${what}`) };
+  return { note: note('link_missing', shown.url, `The website this QR code links to (${site}) does not list ${what}${also}`) };
+}
+
+// ----------------------------------------------------------- 3. the AI agent
+
+// Ask the AI agent (web/agent.js) what the maker's website says about this
+// pack. Its answer is kept for a day for the same phone and pack: asking again
+// costs money and time, and opening a verification page again counts as
+// another check on the maker's side. Returns the answer, or null for none.
+const asked = new Map(); // "phone link barcode batch name" -> { found, at }
+async function askAgent(agent, pack, phone) {
+  const key = JSON.stringify([phone, pack.address, pack.gtin, pack.batch, pack.words]);
+  const kept = phone ? asked.get(key) : null;
+  if (kept && Date.now() - kept.at < DAY) return kept.found;
+  try {
+    const found = await agent.investigate(pack);
+    if (phone) asked.set(key, { found, at: Date.now() });
+    return found;
+  } catch (err) {
+    console.warn(`web agent: the AI agent could not finish (${err.message})`);
+    return null; // not kept: the next scan may succeed
+  }
+}
+
+// A pack with no link: the agent looks for the maker's batch checker by the
+// medicine's name. Without a name and a batch there is nothing to look for.
+async function searchWeb({ batch, words, gtin, agent, phone }) {
+  if (!agent || !batch || words.length === 0) return null;
+  const found = await askAgent(agent, { address: null, gtin, batch, words, start: null }, phone);
+  if (found) return fromReading(found, found.page, batch, "The maker's page the AI web agent found");
+  return { note: note('agent_found_nothing', null,
+    `The AI web agent searched the web for ${printed(words.join(' '))} batch ${printed(batch)} and found no page from its maker that confirms or denies it`) };
 }
 
 // --------------------------------------------------------- 2. CDSCO's alerts

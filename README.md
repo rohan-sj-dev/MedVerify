@@ -26,7 +26,8 @@ The parser CLI needs no server:
 ```bash
 # parse a real code from a pharmacy pack
 npm run parse -- "(01)08901234567890(17)271130(10)B4471(21)7A9F2K3M8Q"
-npm run parse -- '{"uid":"7A9F2K3M8Q","bn":"B4471","exp":"11/2027"}' QR_CODE
+npm run parse -- '{"uid":"7A9F2K3M8Q","bn":"B4471","exp":"11/2027"}' QR_CODE   # Git Bash / PowerShell 7
+npm run parse -- '{\"uid\":\"7A9F2K3M8Q\",\"bn\":\"B4471\",\"exp\":\"11/2027\"}' QR_CODE   # Windows PowerShell
 npm run parse -- "8901234567890" EAN_13
 ```
 
@@ -206,7 +207,7 @@ A pretend supply chain with labelled fraud, for Phase 4 to learn from and be mea
 against: genuine packs, copied codes, diverted stock and relabelled expired stock.
 
 ```bash
-npm run generate -- --units 50000 --clone-rate 0.04   # into .data/synthetic, ~25 s
+node src/synthetic/generate.js --units 50000 --clone-rate 0.04   # into .data/synthetic, ~25 s
 npm run baseline                                      # how well simple rules do
 ```
 
@@ -228,7 +229,35 @@ Line-by-line explanation: [docs/phase-3-walkthrough.md](docs/phase-3-walkthrough
 
 ---
 
-## Next: Phase 4
+## Copy detection
 
-Combine those signals into the Anomaly Agent, so a copied code — which today only gets
-"GENUINE, 75%" — is caught at scan time.
+A third check looks at how a code has been scanned. A real pack is scanned a few times, by one
+or two phones, near where it was sold; a copied code turns up in several places at once, on
+many phones. It flags impossible travel, too many phones, wide spread across several phones,
+and packs first scanned far from their pharmacy.
+
+A copied code gives **SUSPECT, not COUNTERFEIT**: the person scanning may hold the original.
+The app now sends approximate location (city-level, rounded to ~100 m) and a random phone ID
+with each scan; both are optional.
+
+```bash
+node src/synthetic/evaluate.js     # replays fraud scan by scan on unseen data (seed 7)
+```
+
+| Kind of pack | Caught | Usually by |
+|---|---|---|
+| Copied code | 97% | the 3rd scan |
+| Diverted | 83% | the 1st scan |
+| Expired repack | 100% | the 1st scan (expiry check) |
+| Genuine, wrongly flagged | 0 of 24,749 | — |
+
+Measured on synthetic data the rules were not tuned on; real results will be lower. In the demo,
+scan `suspect-copied-code` from `samples/index.html` to see it. Line-by-line explanation:
+[docs/phase-4-walkthrough.md](docs/phase-4-walkthrough.md).
+
+---
+
+## Next: Phase 5
+
+Connect the Fabric registry (Subhajit's `src/hyperledger/`) behind the same `getDrug` / `getBatch`
+/ `getUnit` functions as `ledger.js`.

@@ -1,0 +1,29 @@
+{
+  "Org1MSP": {
+    "roles": ["manufacturer", "distributor"],
+    "ca": {
+      "url": "https://localhost:7054",
+      "name": "ca-org1",
+      "tlsCert": ".data/fabric/fabric-samples/test-network/organizations/fabric-ca/org1/ca-cert.pem",
+      "adminSecretEnv": "ORG1_CA_ADMIN_SECRET"
+    }
+  },
+  "Org2MSP": {
+    "roles": ["pharmacy"],
+    "ca": {
+      "url": "https://localhost:8054",
+      "name": "ca-org2",
+      "tlsCert": ".data/fabric/fabric-samples/test-network/organizations/fabric-ca/org2/ca-cert.pem",
+      "adminSecretEnv": "ORG2_CA_ADMIN_SECRET"
+    }
+  },
+  "Org3MSP": {
+    "roles": ["regulator", "system"],
+    "ca": {
+      "url": "https://localhost:11054",
+      "name": "ca-org3",
+      "tlsCert": ".data/fabric/fabric-samples/test-network/addOrg3/fabric-ca/org3/ca-cert.pem",
+      "adminSecretEnv": "ORG3_CA_ADMIN_SECRET"
+    }
+  }
+}

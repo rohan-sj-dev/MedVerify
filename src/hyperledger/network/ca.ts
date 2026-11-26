@@ -3,28 +3,20 @@
 //
 //   await enrollBusiness('pharm-pune-07', 'pharmacy', 'Org2MSP');
 //
-// Config:
-//   FABRIC_ORGS   orgs file (default: orgs.dev.json, the local test network)
-//   WALLET_DIR    where identities are stored (default: wallet/)
+// Config (rest is in ../config.ts):
 //   ORGn_CA_ADMIN_SECRET   CA admin password per org
 
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 
 import FabricCAServices from 'fabric-ca-client';
 import fabricCommon from 'fabric-common';
 
+import { orgConfig, PRODUCTION, ROOT, WALLET, type OrgConfig, type Role } from '../config.ts';
+
 const { User } = fabricCommon;
-
-export type Role = 'manufacturer' | 'distributor' | 'pharmacy' | 'regulator' | 'system';
-
-interface OrgConfig {
-  roles: Role[];
-  ca: { url: string; name: string; tlsCert: string; adminSecretEnv: string };
-}
 
 export interface Identity {
   id: string;
@@ -34,20 +26,11 @@ export interface Identity {
   privateKey: string;
 }
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const ORGS_FILE = process.env.FABRIC_ORGS ?? join(ROOT, 'src/hyperledger/network/orgs.dev.json');
-const WALLET = resolve(ROOT, process.env.WALLET_DIR ?? 'wallet');
-const PRODUCTION = process.env.NODE_ENV === 'production';
 const ID = /^[a-z0-9-]{3,40}$/;
 
-let orgs: Record<string, OrgConfig> | null = null;
 const registrars = new Map<string, { ca: FabricCAServices; admin: InstanceType<typeof User> }>();
 
-export async function loadOrgs(): Promise<Record<string, OrgConfig>> {
-  if (!orgs) orgs = JSON.parse(await readFile(ORGS_FILE, 'utf8')) as Record<string, OrgConfig>;
-  return orgs;
-}
-
+// Test network default is adminpw, required anywhere else
 function adminSecret(org: OrgConfig): string {
   const secret = process.env[org.ca.adminSecretEnv];
   if (secret) return secret;
@@ -55,6 +38,7 @@ function adminSecret(org: OrgConfig): string {
   return 'adminpw';
 }
 
+// CA admin login, once per org
 async function registrar(mspId: string, org: OrgConfig) {
   const existing = registrars.get(mspId);
   if (existing) return existing;
@@ -86,13 +70,12 @@ export async function loadIdentity(id: string): Promise<Identity> {
   return JSON.parse(await readFile(join(walletDir(id), 'identity.json'), 'utf8')) as Identity;
 }
 
-//Main: Registers and enrolls a business
+// Main: Registers and enrolls a business
 export async function enrollBusiness(id: string, role: Role, mspId: string): Promise<Identity> {
   const dir = walletDir(id);
   if (isEnrolled(id)) return loadIdentity(id);
 
-  const org = (await loadOrgs())[mspId];
-  if (!org) throw new Error(`unknown organisation ${mspId}`);
+  const org = await orgConfig(mspId);
   if (!org.roles.includes(role)) throw new Error(`${mspId} may not issue the role ${role}`);
 
   const { ca, admin } = await registrar(mspId, org);
@@ -105,14 +88,15 @@ export async function enrollBusiness(id: string, role: Role, mspId: string): Pro
   ];
   try {
     await ca.register({ enrollmentID: id, enrollmentSecret: secret, role: 'client', affiliation: '', maxEnrollments: 1, attrs }, admin);
-  }catch(err) {
+  } catch (err) {
     if (!String(err).includes('already registered')) throw err;
     throw new Error(`${id} is already registered with ${org.ca.name} but is not in the wallet`);
   }
   const enrollment = await ca.enroll({ enrollmentID: id, enrollmentSecret: secret });
 
-  const identity: Identity = {id, role, mspId, certificate: enrollment.certificate, privateKey: enrollment.key.toBytes(),};
+  const identity: Identity = { id, role, mspId, certificate: enrollment.certificate, privateKey: enrollment.key.toBytes() };
 
+  // Temp folder then rename, so no half written identity
   await mkdir(WALLET, { recursive: true, mode: 0o700 });
   const temp = join(WALLET, `.${id}-${randomBytes(4).toString('hex')}`);
   try {

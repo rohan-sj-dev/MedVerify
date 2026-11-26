@@ -6,6 +6,11 @@
       "name": "ca-org1",
       "tlsCert": ".data/fabric/fabric-samples/test-network/organizations/fabric-ca/org1/ca-cert.pem",
       "adminSecretEnv": "ORG1_CA_ADMIN_SECRET"
+    },
+    "peer": {
+      "endpoint": "localhost:7051",
+      "hostAlias": "peer0.org1.example.com",
+      "tlsCert": ".data/fabric/fabric-samples/test-network/organizations/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/tls/ca.crt"
     }
   },
   "Org2MSP": {
@@ -15,6 +20,11 @@
       "name": "ca-org2",
       "tlsCert": ".data/fabric/fabric-samples/test-network/organizations/fabric-ca/org2/ca-cert.pem",
       "adminSecretEnv": "ORG2_CA_ADMIN_SECRET"
+    },
+    "peer": {
+      "endpoint": "localhost:9051",
+      "hostAlias": "peer0.org2.example.com",
+      "tlsCert": ".data/fabric/fabric-samples/test-network/organizations/peerOrganizations/org2.example.com/peers/peer0.org2.example.com/tls/ca.crt"
     }
   },
   "Org3MSP": {
@@ -24,6 +34,11 @@
       "name": "ca-org3",
       "tlsCert": ".data/fabric/fabric-samples/test-network/addOrg3/fabric-ca/org3/ca-cert.pem",
       "adminSecretEnv": "ORG3_CA_ADMIN_SECRET"
+    },
+    "peer": {
+      "endpoint": "localhost:11051",
+      "hostAlias": "peer0.org3.example.com",
+      "tlsCert": ".data/fabric/fabric-samples/test-network/organizations/peerOrganizations/org3.example.com/peers/peer0.org3.example.com/tls/ca.crt"
     }
   }
 }

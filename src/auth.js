@@ -8,6 +8,7 @@
 
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { HttpError } from './errors.js';
 
 const scryptAsync = promisify(scrypt);
 
@@ -19,13 +20,7 @@ const LOCK_MINUTES = 15;
 const COST = { N: 16384, r: 8, p: 5 };
 const KEY_LENGTH = 32;
 
-export class AuthError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
+export class AuthError extends HttpError {}
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 const wrongLogin = () => new AuthError(401, 'invalid_credentials', 'wrong username or password');

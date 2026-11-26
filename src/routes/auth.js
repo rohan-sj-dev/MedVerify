@@ -14,23 +14,13 @@ import {
   changePassword, createBusiness, createUser, login, logout, requireRole, requireUser, setDisabled,
 } from '../auth.js';
 import { LoginRequest, NewBusiness, NewUser, PasswordChange, UserChange } from '../contracts/auth.js';
+import { body } from './common.js';
 
-//zod's error list, as short "field: problem" strings.
-const problems = (error) => error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
-
-//`enroll(id, role, mspId)` gets a business its Fabric identity (network/ca.ts in the real server)
+// `enroll(id, role, mspId)` gets a business its Fabric identity (network/ca.ts in the real server)
 export function authRoutes({ db, enroll }) {
   const router = express.Router();
   const signedIn = requireUser(db);
   const admin = [signedIn, requireRole('admin')];
-
-  //Parses the body with a zod schema, or answers 400
-  const body = (schema) => (req, res, next) => {
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'invalid_request', detail: problems(parsed.error) });
-    req.body = parsed.data;
-    return next();
-  };
 
   //STAFF
 

@@ -5,17 +5,20 @@
 //   POST /scan        verify a pack against the registry  (the real thing)
 //   GET  /mock/scan   example verdicts for the app's example screens
 //   /auth/*, /admin/*  logins and accounts (src/routes/auth.js)
+//   /drugs, /batches, /shipments  the manufacturer's ledger writes (src/routes/manufacturer.js)
 
 import express from 'express';
 
-import { AuthError } from './auth.js';
 import { ParseRequest, ParseResponse, ScanRequest, ScanVerdict } from './contracts/verdict.js';
 import { openDatabase } from './db.js';
+import { HttpError } from './errors.js';
 import { CASES, fixture } from './fixtures/verdicts.js';
+import * as fabric from './hyperledger/client/fabric.ts';
 import { enrollBusiness } from './hyperledger/network/ca.ts';
 import { narratorFromEnv } from './narrator.js';
 import { ParseError, isoDate, parseCode, serialHash } from './parsers/index.js';
 import { authRoutes } from './routes/auth.js';
+import { manufacturerRoutes } from './routes/manufacturer.js';
 import { VerificationUnavailable, createVerifier } from './verify.js';
 import { webAgentFromEnv } from './web/agent.js';
 import { browserPath, closeBrowser, renderPage, typeIntoPage } from './web/browser.js';
@@ -31,10 +34,12 @@ const problems = (error) => error.issues.map((i) => `${i.path.join('.')}: ${i.me
 
 // Without `verify`, POST /scan answers 503 — parsing and the example screens still work.
 // Without `db`, there are no logins. `enroll` gets a new business its Fabric identity.
-export function buildServer({ verify = null, db = null, enroll = null, log = console } = {}) {
+// Without `ledger` ({ submit, evaluate }), there are no ledger routes.
+export function buildServer({ verify = null, db = null, enroll = null, ledger = null, log = console } = {}) {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
   if (db) app.use(authRoutes({ db, enroll }));
+  if (db && ledger) app.use(manufacturerRoutes({ db, ledger, salt: SERIAL_SALT }));
 
   app.get('/health', (_req, res) => {
     res.json({
@@ -108,7 +113,13 @@ export function buildServer({ verify = null, db = null, enroll = null, log = con
     if (err?.type === 'entity.parse.failed') {
       return res.status(400).json({ error: 'invalid_json', detail: 'body is not valid JSON' });
     }
-    if (err instanceof AuthError) return res.status(err.status).json({ error: err.code, detail: err.message });
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.code, detail: err.message });
+    if (err instanceof ParseError) return res.status(422).json({ error: err.name, detail: err.message });
+    if (err instanceof fabric.FabricError) {
+      if (err.status >= 500) log.error(err.message, err.cause ?? '');
+      const code = { 404: 'not_found', 409: 'conflict', 422: 'rejected', 503: 'ledger_unavailable' }[err.status] ?? 'ledger_error';
+      return res.status(err.status).json({ error: code, detail: err.status === 500 ? 'ledger error' : err.message });
+    }
     log.error(err);
     return res.status(500).json({ error: 'internal_error' });
   });
@@ -135,7 +146,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   if (rows[0].units === 0) console.warn('registry is empty — stop the server and run `npm run seed`');
 
   const port = Number(process.env.PORT ?? 3000);
-  const server = buildServer({ verify, db, enroll: enrollBusiness }).listen(port, '0.0.0.0', () => {
+  const server = buildServer({ verify, db, enroll: enrollBusiness, ledger: fabric }).listen(port, '0.0.0.0', () => {
     console.log(`medverify gateway listening on http://0.0.0.0:${port}`);
   });
 
@@ -150,6 +161,6 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
     setInterval(refresh, 24 * 60 * 60 * 1000).unref();
   }
 
-  // PGlite saves to disk, so close it cleanly on Ctrl+C.
-  process.on('SIGINT', () => server.close(() => closeBrowser().then(() => db.close()).finally(() => process.exit(0))));
+  // closes cleanly on Ctrl+C
+  process.on('SIGINT', () => server.close(() => closeBrowser().then(fabric.close).then(() => db.close()).finally(() => process.exit(0))));
 }

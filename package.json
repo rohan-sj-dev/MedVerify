@@ -18,7 +18,8 @@
     "evaluate": "node src/synthetic/evaluate.js",
     "web-refresh": "node src/web/refresh.js",
     "hl:up": "bash src/hyperledger/network/up.sh",
-    "hl:down": "bash src/hyperledger/network/down.sh"
+    "hl:down": "bash src/hyperledger/network/down.sh",
+    "create-admin": "node src/create-admin.js"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

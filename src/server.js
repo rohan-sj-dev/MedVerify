@@ -4,14 +4,18 @@
 //   POST /parse       read a code without verifying it
 //   POST /scan        verify a pack against the registry  (the real thing)
 //   GET  /mock/scan   example verdicts for the app's example screens
+//   /auth/*, /admin/*  logins and accounts (src/routes/auth.js)
 
 import express from 'express';
 
+import { AuthError } from './auth.js';
 import { ParseRequest, ParseResponse, ScanRequest, ScanVerdict } from './contracts/verdict.js';
 import { openDatabase } from './db.js';
 import { CASES, fixture } from './fixtures/verdicts.js';
+import { enrollBusiness } from './hyperledger/network/ca.ts';
 import { narratorFromEnv } from './narrator.js';
 import { ParseError, isoDate, parseCode, serialHash } from './parsers/index.js';
+import { authRoutes } from './routes/auth.js';
 import { VerificationUnavailable, createVerifier } from './verify.js';
 import { webAgentFromEnv } from './web/agent.js';
 import { browserPath, closeBrowser, renderPage, typeIntoPage } from './web/browser.js';
@@ -26,9 +30,11 @@ const SERIAL_SALT = process.env.SERIAL_SALT ?? DEV_SALT;
 const problems = (error) => error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
 
 // Without `verify`, POST /scan answers 503 — parsing and the example screens still work.
-export function buildServer({ verify = null, log = console } = {}) {
+// Without `db`, there are no logins. `enroll` gets a new business its Fabric identity.
+export function buildServer({ verify = null, db = null, enroll = null, log = console } = {}) {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+  if (db) app.use(authRoutes({ db, enroll }));
 
   app.get('/health', (_req, res) => {
     res.json({
@@ -102,6 +108,7 @@ export function buildServer({ verify = null, log = console } = {}) {
     if (err?.type === 'entity.parse.failed') {
       return res.status(400).json({ error: 'invalid_json', detail: 'body is not valid JSON' });
     }
+    if (err instanceof AuthError) return res.status(err.status).json({ error: err.code, detail: err.message });
     log.error(err);
     return res.status(500).json({ error: 'internal_error' });
   });
@@ -128,7 +135,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   if (rows[0].units === 0) console.warn('registry is empty — stop the server and run `npm run seed`');
 
   const port = Number(process.env.PORT ?? 3000);
-  const server = buildServer({ verify }).listen(port, '0.0.0.0', () => {
+  const server = buildServer({ verify, db, enroll: enrollBusiness }).listen(port, '0.0.0.0', () => {
     console.log(`medverify gateway listening on http://0.0.0.0:${port}`);
   });
 

@@ -16,7 +16,9 @@
     "generate": "node src/synthetic/generate.js",
     "baseline": "node src/synthetic/baseline.js",
     "evaluate": "node src/synthetic/evaluate.js",
-    "web-refresh": "node src/web/refresh.js"
+    "web-refresh": "node src/web/refresh.js",
+    "hl:up": "bash src/hyperledger/network/up.sh",
+    "hl:down": "bash src/hyperledger/network/down.sh"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

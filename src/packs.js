@@ -51,3 +51,15 @@ export function hashesOf(codes, salt) {
     return hash;
   });
 }
+
+// "unit <hash> is not yours" -> "code 2 is not yours"
+export async function namingCodes(hashes, call) {
+  try {
+    return await call();
+  } catch (err) {
+    hashes.forEach((hash, i) => {
+      err.message = err.message.replace(`unit ${hash}`, `code ${i + 1}`);
+    });
+    throw err;
+  }
+}

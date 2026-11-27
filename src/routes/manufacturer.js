@@ -16,7 +16,7 @@ import express from 'express';
 import { requireRole, requireUser } from '../auth.js';
 import { NewBatch, NewDrug, NewUnits, Recall, Shipment } from '../contracts/registry.js';
 import { HttpError } from '../errors.js';
-import { hashOfSerial, hashesOf, newSerial, packLabel } from '../packs.js';
+import { hashOfSerial, hashesOf, namingCodes, newSerial, packLabel } from '../packs.js';
 import { body } from './common.js';
 
 const RECEIVERS = ['distributor', 'pharmacy'];
@@ -66,7 +66,7 @@ export function manufacturerRoutes({ db, ledger, salt }) {
   router.post('/shipments', sender, body(Shipment), async (req, res) => {
     const to = await receiver(db, req.body.to);
     const hashes = hashesOf(req.body.codes, salt);
-    const txId = await ledger.submit(req.user.business, 'Ship', JSON.stringify(hashes), to);
+    const txId = await namingCodes(hashes, () => ledger.submit(req.user.business, 'Ship', JSON.stringify(hashes), to));
     res.status(201).json({ tx_id: txId, to: req.body.to, count: hashes.length });
   });
 

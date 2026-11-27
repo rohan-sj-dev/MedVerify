@@ -5,7 +5,8 @@
 //   POST /scan        verify a pack against the registry  (the real thing)
 //   GET  /mock/scan   example verdicts for the app's example screens
 //   /auth/*, /admin/*  logins and accounts (src/routes/auth.js)
-//   /drugs, /batches, /shipments  the manufacturer's ledger writes (src/routes/manufacturer.js)
+//   /drugs, /batches, /shipments  manufacturer (src/routes/manufacturer.js)
+//   /receive, /dispense, /units    pharmacy (src/routes/pharmacy.js)
 
 import express from 'express';
 
@@ -19,6 +20,7 @@ import { narratorFromEnv } from './narrator.js';
 import { ParseError, isoDate, parseCode, serialHash } from './parsers/index.js';
 import { authRoutes } from './routes/auth.js';
 import { manufacturerRoutes } from './routes/manufacturer.js';
+import { pharmacyRoutes } from './routes/pharmacy.js';
 import { VerificationUnavailable, createVerifier } from './verify.js';
 import { webAgentFromEnv } from './web/agent.js';
 import { browserPath, closeBrowser, renderPage, typeIntoPage } from './web/browser.js';
@@ -39,7 +41,10 @@ export function buildServer({ verify = null, db = null, enroll = null, ledger = 
   const app = express();
   app.use(express.json({ limit: '64kb' }));
   if (db) app.use(authRoutes({ db, enroll }));
-  if (db && ledger) app.use(manufacturerRoutes({ db, ledger, salt: SERIAL_SALT }));
+  if (db && ledger) {
+    app.use(manufacturerRoutes({ db, ledger, salt: SERIAL_SALT }));
+    app.use(pharmacyRoutes({ db, ledger, salt: SERIAL_SALT }));
+  }
 
   app.get('/health', (_req, res) => {
     res.json({

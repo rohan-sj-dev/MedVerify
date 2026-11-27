@@ -72,9 +72,7 @@ Thumbs.db
 desktop.ini
 
 
-tests/
 
-.env.example
 
 # --- logs ---
 *.log

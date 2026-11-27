@@ -51,6 +51,17 @@ const build = {
     narrative:
       'This pack is registered to batch B-4471, which expires in November 2027. It has been ' +
       'scanned twice, both times in Pune, which is what a single genuine pack looks like.',
+    registry: {
+      source: 'local-chaincode',
+      trail: [
+        { step: 'MADE', who: 'mfr-demo-01', at: '2026-03-12T06:30:00.000Z', tx: 'a41f09c2be7d4e15a8c6f3d2e1b09a77' },
+        { step: 'SHIPPED', who: 'dist-pune-01', at: '2026-03-20T04:10:00.000Z', tx: '5c2e8d1f0a9b4c37be61d4f8a2c3e590' },
+        { step: 'RECEIVED', who: 'dist-pune-01', at: '2026-03-21T09:45:00.000Z', tx: '9e7b3a5c1d2f4806a9c8e7b6d5f4a312' },
+        { step: 'SHIPPED', who: 'pharm-pune-07', at: '2026-04-02T05:20:00.000Z', tx: '0d4c6e8a2b1f49d7853ce6a1b9f07d24' },
+        { step: 'AT_PHARMACY', who: 'pharm-pune-07', at: '2026-04-03T08:00:00.000Z', tx: 'e3a1f7c9d5b24e68a0c4b2d8f6e19a53' },
+        { step: 'DISPENSED', who: 'pharm-pune-07', at: '2026-05-18T11:35:00.000Z', tx: '7f9d2b4e6a8c41d3b5e7f9a1c3d5e724' },
+      ],
+    },
   }),
 
   suspect: () => ({

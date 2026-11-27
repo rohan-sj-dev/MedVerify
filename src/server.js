@@ -7,6 +7,7 @@
 //   /auth/*, /admin/*  logins and accounts (src/routes/auth.js)
 //   /drugs, /batches, /shipments  manufacturer (src/routes/manufacturer.js)
 //   /receive, /dispense, /units    pharmacy (src/routes/pharmacy.js)
+//   /suspensions                   regulator (src/routes/regulator.js)
 
 import express from 'express';
 
@@ -14,13 +15,15 @@ import { ParseRequest, ParseResponse, ScanRequest, ScanVerdict } from './contrac
 import { openDatabase } from './db.js';
 import { HttpError } from './errors.js';
 import { CASES, fixture } from './fixtures/verdicts.js';
-import * as fabric from './hyperledger/client/fabric.ts';
-import { enrollBusiness } from './hyperledger/network/ca.ts';
+import { FabricError } from './hyperledger/client/fabric.ts';
+import { ledgerFromEnv } from './ledgers.js';
 import { narratorFromEnv } from './narrator.js';
 import { ParseError, isoDate, parseCode, serialHash } from './parsers/index.js';
 import { authRoutes } from './routes/auth.js';
 import { manufacturerRoutes } from './routes/manufacturer.js';
 import { pharmacyRoutes } from './routes/pharmacy.js';
+import { regulatorRoutes } from './routes/regulator.js';
+import { suspender } from './suspensions.js';
 import { VerificationUnavailable, createVerifier } from './verify.js';
 import { webAgentFromEnv } from './web/agent.js';
 import { browserPath, closeBrowser, renderPage, typeIntoPage } from './web/browser.js';
@@ -44,6 +47,7 @@ export function buildServer({ verify = null, db = null, enroll = null, ledger = 
   if (db && ledger) {
     app.use(manufacturerRoutes({ db, ledger, salt: SERIAL_SALT }));
     app.use(pharmacyRoutes({ db, ledger, salt: SERIAL_SALT }));
+    app.use(regulatorRoutes({ db, ledger }));
   }
 
   app.get('/health', (_req, res) => {
@@ -120,7 +124,7 @@ export function buildServer({ verify = null, db = null, enroll = null, ledger = 
     }
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.code, detail: err.message });
     if (err instanceof ParseError) return res.status(422).json({ error: err.name, detail: err.message });
-    if (err instanceof fabric.FabricError) {
+    if (err instanceof FabricError) {
       if (err.status >= 500) log.error(err.message, err.cause ?? '');
       const code = { 404: 'not_found', 409: 'conflict', 422: 'rejected', 503: 'ledger_unavailable' }[err.status] ?? 'ledger_error';
       return res.status(err.status).json({ error: code, detail: err.status === 500 ? 'ledger error' : err.message });
@@ -132,6 +136,11 @@ export function buildServer({ verify = null, db = null, enroll = null, ledger = 
   return app;
 }
 
+// With LEDGER=database a business can't be given a ledger identity.
+const noLedger = async () => {
+  throw new Error('there is no ledger to enroll it on: start the server with LEDGER=local-chaincode or fabric');
+};
+
 // Runs only when started with `node src/server.js`, not when a test imports this file.
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))) {
   const db = await openDatabase(process.env.DB_DIR ?? '.data/pglite');
@@ -142,16 +151,22 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   const reader = readerFromEnv();
   const render = browserPath() ? renderPage : null;
   const agent = webAgentFromEnv({ open: fetchPage, render, type: render ? typeIntoPage : null });
-  const verify = createVerifier({ db, narrator, salt: SERIAL_SALT, web: { render, reader, agent } });
+  // The registry: the database, or the MedTrace chaincode (LEDGER, see src/ledgers.js).
+  // With a chaincode, staff actions are written there and scans read from there.
+  const ledger = await ledgerFromEnv(db);
+  // With a chaincode, a registered pack whose code is found copied is suspended on the ledger.
+  const onCopied = ledger.chain ? suspender({ db, chain: ledger.chain }) : null;
+  const verify = createVerifier({ db, narrator, salt: SERIAL_SALT, web: { render, reader, agent }, ledger: ledger.registry, onCopied });
   console.log(`web agent: browser ${browserPath() ?? 'none (set CHROME_PATH)'} · pages read by ${reader.usesClaude ? 'rules, then Claude' : 'rules only'}`
     + ` · AI agent ${agent ? 'on' : 'off (set ANTHROPIC_API_KEY)'}`);
 
   const { rows } = await db.query('SELECT count(*)::int AS units FROM units');
-  console.log(`registry: ${rows[0].units} units · explanations: ${narrator.source}`);
-  if (rows[0].units === 0) console.warn('registry is empty — stop the server and run `npm run seed`');
+  console.log(`registry: ${ledger.kind}${ledger.kind === 'database' ? ` (${rows[0].units} units)` : ''} · explanations: ${narrator.source}`);
+  if (ledger.kind === 'database' && rows[0].units === 0) console.warn('registry is empty — stop the server and run `npm run seed`');
+  if (!ledger.chain) console.log('staff routes (manufacturer, pharmacy) are off: they need LEDGER=local-chaincode or fabric');
 
   const port = Number(process.env.PORT ?? 3000);
-  const server = buildServer({ verify, db, enroll: enrollBusiness, ledger: fabric }).listen(port, '0.0.0.0', () => {
+  const server = buildServer({ verify, db, enroll: ledger.chain?.enroll ?? noLedger, ledger: ledger.chain }).listen(port, '0.0.0.0', () => {
     console.log(`medverify gateway listening on http://0.0.0.0:${port}`);
   });
 
@@ -166,6 +181,6 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
     setInterval(refresh, 24 * 60 * 60 * 1000).unref();
   }
 
-  // closes cleanly on Ctrl+C
-  process.on('SIGINT', () => server.close(() => closeBrowser().then(fabric.close).then(() => db.close()).finally(() => process.exit(0))));
+  // Close cleanly on Ctrl+C: PGlite saves to disk, and Fabric connections should be closed.
+  process.on('SIGINT', () => server.close(() => closeBrowser().then(ledger.close).then(() => db.close()).finally(() => process.exit(0))));
 }

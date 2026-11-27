@@ -24,6 +24,12 @@ export function fuse(results, { scheme, unitLevel }) {
   if (first('RECALLED')) return decide('SUSPECT', 0.95, first('RECALLED'));
   if (first('EXPIRED')) return decide('SUSPECT', 0.9, first('EXPIRED'));
   if (first('MISMATCH')) return decide('SUSPECT', 0.8, first('MISMATCH'));
+  // The registry has suspended this serial: its code was found copied.
+  if (ledger?.verdict === 'CLONE_SUSPECTED') {
+    return decide('SUSPECT', 0.9, ledger, [
+      'A regulator is reviewing this code because copies of it were found. Your pack may be the original, but do not take it until a pharmacist has checked it.',
+    ]);
+  }
 
   // 3. A code that cannot identify a pack (a plain barcode) has no pack to verify.
   //    Checked after the rules above, so a batch CDSCO has flagged is still caught.

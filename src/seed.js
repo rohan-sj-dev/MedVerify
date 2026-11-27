@@ -2,6 +2,9 @@
 //
 //   npm run seed      (stop the server first: two programs can't share the database folder)
 //
+// With LEDGER=local-chaincode it also writes the same packs into the local
+// chaincode's ledger, through the MedTrace chaincode's own transactions.
+//
 // Dates are worked out from today, so the "in date" batch is always in date
 // and the "expired" one always expired. Each sample is then checked through
 // the real verifier before it is written to samples/index.html.
@@ -16,6 +19,7 @@ import bwipjs from 'bwip-js';
 import { openDatabase } from './db.js';
 import { isoDay } from './format.js';
 import { addBatch, addDrug, addRecall, addUnits, changeStatus, recallBatch } from './ledger.js';
+import { chaincodeLedger } from './ledgers.js';
 import { createNarrator } from './narrator.js';
 import { DEV_SALT } from './server.js';
 import { createVerifier } from './verify.js';
@@ -116,6 +120,60 @@ export async function seedDemo(db, { salt = DEV_SALT, now = new Date() } = {}) {
   }
 }
 
+// The same demo, written into the chaincode's ledger the way a real supply
+// chain would: each organisation calls the chaincode with its own identity,
+// and every hand-over is a ship by one and a receipt by the next. The
+// database's scan history and recall notices (seedDemo) are still needed:
+// they never go on the ledger.
+//
+// `peer` is a local peer (src/hyperledger/local-peer.js); `setClock` sets the
+// time it stamps on transactions, so hand-overs can be dated before the scan
+// history, as in seedDemo. A real Fabric network stamps the real time.
+export async function seedChain(peer, setClock, { salt = DEV_SALT, now = new Date() } = {}) {
+  const hash = (text) => createHash('sha256').update(`${text}${salt}`).digest('hex');
+  const as = (msp, who) => peer.contractFor({ msp, business: who.org, role: who.role });
+  const maker = as('Org1MSP', MAKER);
+  const distributor = as('Org1MSP', DISTRIBUTOR);
+  const pharmacy = as('Org2MSP', PHARMACY);
+  const regulator = as('Org3MSP', REGULATOR);
+  const daysAgo = (days) => setClock(new Date(now.getTime() - days * 86400000));
+
+  await peer.clear();
+  daysAgo(45);
+  const drugs = [
+    [GTIN.DOLO, 'Dolo 650', 'Paracetamol', '650 mg', 'Tablet', 'false'],
+    [GTIN.CROCIN, 'Crocin 650', 'Paracetamol', '650 mg', 'Tablet', 'false'],
+    [GTIN.CALPOL, 'Calpol 650', 'Paracetamol', '650 mg', 'Tablet', 'false'],
+    [GTIN.THYRONORM, 'Thyronorm 50', 'Levothyroxine', '50 mcg', 'Tablet', 'true'],
+  ];
+  for (const drug of drugs) await maker.submitTransaction('RegisterDrug', ...drug);
+  for (const b of batches(now)) {
+    await maker.submitTransaction('CreateBatch', b.id, b.gtin, b.mfgDate, b.expiryDate);
+    const hashes = Array.from({ length: b.units }, (_, i) => hash(serial(b.id, i + 1)));
+    if (hashes.length) await maker.submitTransaction('CommissionUnits', b.id, JSON.stringify(hashes));
+  }
+
+  // Factory -> depot 40 days ago, depot -> pharmacy 30 days ago, sold 25 days ago.
+  const packs = (batchId, from, to) => JSON.stringify(Array.from({ length: to - from + 1 }, (_, i) => hash(serial(batchId, from + i))));
+  const moving = [packs('B4471', 1, 8), packs('B3302', 1, 2), packs('B5590', 1, 3)];
+  daysAgo(40);
+  for (const list of moving) {
+    await maker.submitTransaction('Ship', list, `Org1MSP:${DISTRIBUTOR.org}`);
+    await distributor.submitTransaction('Receive', list);
+  }
+  daysAgo(30);
+  for (const list of moving) {
+    await distributor.submitTransaction('Ship', list, `Org2MSP:${PHARMACY.org}`);
+    await pharmacy.submitTransaction('Receive', list);
+  }
+  daysAgo(25);
+  for (let n = 1; n <= 4; n++) await pharmacy.submitTransaction('Dispense', hash(serial('B4471', n)));
+
+  daysAgo(1);
+  await regulator.submitTransaction('RecallBatch', 'B5590', 'Demonstration notice: failed dissolution test (not a real recall)');
+  setClock(null);
+}
+
 // The codes to scan, and the verdict each one must give.
 export function demoSamples(now = new Date()) {
   const [current, expired, recalled, batchLevel] = batches(now);
@@ -185,10 +243,23 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   const db = await openDatabase(process.env.DB_DIR ?? '.data/pglite');
   await seedDemo(db, { salt, now });
 
+  // LEDGER=local-chaincode: the same packs on the chaincode's ledger, and the
+  // samples checked against it. (A real Fabric network is seeded through its
+  // own peers, not from here.)
+  let ledger;
+  if (process.env.LEDGER === 'local-chaincode') {
+    const { createLocalChain } = await import('./hyperledger/local-chain.js');
+    let clock = null;
+    const chain = createLocalChain(db, { now: () => clock ?? new Date() });
+    await seedChain(chain.peer, (date) => { clock = date; }, { salt, now });
+    ledger = chaincodeLedger(chain);
+    console.log('wrote the demo packs to the local chaincode ledger');
+  }
+
   // Check every sample through the real verifier before handing it out.
   // Offline: the demo samples are made up, so there is nothing to look up on the web.
   const offline = { lookUp: async () => null, open: async () => { throw new Error('offline'); } };
-  const verify = createVerifier({ db, narrator: createNarrator(), salt, now: () => now, web: offline });
+  const verify = createVerifier({ db, narrator: createNarrator(), salt, now: () => now, web: offline, ledger });
   const samples = demoSamples(now);
   let wrong = 0;
   for (const s of samples) {

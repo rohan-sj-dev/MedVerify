@@ -170,6 +170,52 @@ class Alternative {
       );
 }
 
+/// Where the registry record came from. Only `fabric` is a real blockchain;
+/// `localChaincode` runs the same chaincode on the server, without a network.
+enum RegistrySource {
+  database('database'),
+  localChaincode('local-chaincode'),
+  fabric('fabric');
+
+  const RegistrySource(this.wire);
+  final String wire;
+
+  static RegistrySource parse(String value) =>
+      RegistrySource.values.firstWhere((s) => s.wire == value, orElse: () => RegistrySource.database);
+}
+
+/// One step of a pack's journey: MADE, SHIPPED, RECEIVED, AT_PHARMACY,
+/// DISPENSED, SUSPENDED, REINSTATED or RECALLED.
+class TrailStep {
+  const TrailStep({required this.step, this.who, this.at, this.tx});
+
+  final String step;
+  final String? who; // the business the step is about
+  final DateTime? at;
+  final String? tx; // the ledger transaction; null from the database
+
+  factory TrailStep.fromJson(Map<String, dynamic> json) => TrailStep(
+        step: json['step'] as String,
+        who: json['who'] as String?,
+        at: json['at'] == null ? null : DateTime.tryParse(json['at'] as String),
+        tx: json['tx'] as String?,
+      );
+}
+
+class RegistryRef {
+  const RegistryRef({required this.source, this.trail = const []});
+
+  final RegistrySource source;
+  final List<TrailStep> trail;
+
+  factory RegistryRef.fromJson(Map<String, dynamic> json) => RegistryRef(
+        source: RegistrySource.parse(json['source'] as String),
+        trail: ((json['trail'] as List?) ?? const [])
+            .map((s) => TrailStep.fromJson((s as Map).cast<String, dynamic>()))
+            .toList(),
+      );
+}
+
 class ScanVerdict {
   const ScanVerdict({
     required this.scanId,
@@ -182,6 +228,7 @@ class ScanVerdict {
     this.narrative,
     this.alternatives = const [],
     this.warnings = const [],
+    this.registry,
   });
 
   final String scanId;
@@ -199,6 +246,9 @@ class ScanVerdict {
   final List<Alternative> alternatives;
   final List<String> warnings;
 
+  /// The pack's journey in the registry, and which registry: null when it is not registered.
+  final RegistryRef? registry;
+
   factory ScanVerdict.fromJson(Map<String, dynamic> json) => ScanVerdict(
         scanId: json['scan_id'] as String,
         verdict: VerdictLevel.parse(json['verdict'] as String),
@@ -214,6 +264,9 @@ class ScanVerdict {
             .map((a) => Alternative.fromJson(a as Map<String, dynamic>))
             .toList(),
         warnings: ((json['warnings'] as List?) ?? const []).cast<String>(),
+        registry: json['registry'] == null
+            ? null
+            : RegistryRef.fromJson((json['registry'] as Map).cast<String, dynamic>()),
       );
 
   /// Every piece of evidence behind this verdict, flattened for display.

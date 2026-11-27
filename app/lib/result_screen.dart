@@ -43,6 +43,10 @@ class ResultScreen extends StatelessWidget {
             const SizedBox(height: 16),
             const _BatchLevelNotice(),
           ],
+          if (verdict.registry != null && verdict.registry!.trail.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _SupplyChainCard(registry: verdict.registry!),
+          ],
           if (verdict.reasons.isNotEmpty) ...[
             const SizedBox(height: 16),
             _EvidenceCard(verdict: verdict),
@@ -388,6 +392,135 @@ class _AgentBlock extends StatelessWidget {
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The pack's journey from factory to pharmacy, as the registry recorded it,
+/// and which registry that was.
+class _SupplyChainCard extends StatelessWidget {
+  const _SupplyChainCard({required this.registry});
+
+  final RegistryRef registry;
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  static String _date(DateTime? at) {
+    if (at == null) return '';
+    final local = at.toLocal();
+    return '${local.day} ${_months[local.month - 1]} ${local.year}';
+  }
+
+  // Each step in words, with an icon. `who` is a business name.
+  static (String, IconData, Color) _describe(TrailStep s) => switch (s.step) {
+        'MADE' => ('Made by ${s.who ?? 'the manufacturer'}', Icons.factory_outlined, const Color(0xFF1D3F73)),
+        'SHIPPED' => ('Shipped to ${s.who ?? 'the next holder'}', Icons.local_shipping_outlined, const Color(0xFF1D3F73)),
+        'RECEIVED' => ('Received by ${s.who ?? 'the distributor'}', Icons.inventory_2_outlined, const Color(0xFF1D3F73)),
+        'AT_PHARMACY' => ('Delivered to ${s.who ?? 'the pharmacy'}', Icons.storefront_outlined, const Color(0xFF1D3F73)),
+        'DISPENSED' => ('Sold by ${s.who ?? 'the pharmacy'}', Icons.shopping_bag_outlined, const Color(0xFF1F6B45)),
+        'SUSPENDED' => ('Suspended: its code may have been copied', Icons.pause_circle_outline, const Color(0xFF8F6310)),
+        'REINSTATED' => ('Suspension lifted by the regulator', Icons.play_circle_outline, const Color(0xFF1D3F73)),
+        'RECALLED' => ('Batch recalled', Icons.report_outlined, const Color(0xFFA8372A)),
+        _ => (s.step, Icons.circle_outlined, const Color(0xFF78858F)),
+      };
+
+  // Where the record lives, said plainly: only Fabric is a real blockchain.
+  String get _source => switch (registry.source) {
+        RegistrySource.fabric => 'Recorded on the Hyperledger Fabric blockchain, where each step is a transaction no one company can change.',
+        RegistrySource.localChaincode =>
+          'Recorded by the MedTrace blockchain contract, running on the MedVerify server for testing (not on a live network).',
+        RegistrySource.database => "Recorded in MedVerify's registry database.",
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final onChain = registry.source != RegistrySource.database;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text(
+                  'SUPPLY CHAIN',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: Color(0xFF78858F)),
+                ),
+                const Spacer(),
+                if (onChain)
+                  const Row(
+                    children: [
+                      Icon(Icons.link, size: 15, color: Color(0xFF1D3F73)),
+                      SizedBox(width: 4),
+                      Text('On ledger', style: TextStyle(fontSize: 11.5, color: Color(0xFF1D3F73), fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            for (final (i, s) in registry.trail.indexed)
+              _StepRow(
+                text: _describe(s).$1,
+                icon: _describe(s).$2,
+                color: _describe(s).$3,
+                date: _date(s.at),
+                tx: s.tx,
+                last: i == registry.trail.length - 1,
+              ),
+            const SizedBox(height: 6),
+            Text(_source, style: const TextStyle(fontSize: 12, color: Color(0xFF78858F), height: 1.35)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One step: an icon on a line joining the steps, what happened, when, and its transaction.
+class _StepRow extends StatelessWidget {
+  const _StepRow({required this.text, required this.icon, required this.color, required this.date, required this.tx, required this.last});
+
+  final String text;
+  final IconData icon;
+  final Color color;
+  final String date;
+  final String? tx;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 28,
+            child: Column(
+              children: [
+                Icon(icon, size: 20, color: color),
+                if (!last) const Expanded(child: VerticalDivider(width: 2, thickness: 2, color: Color(0xFFD3DAE1))),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(text, style: const TextStyle(fontSize: 14)),
+                  if (date.isNotEmpty || tx != null)
+                    Text(
+                      [if (date.isNotEmpty) date, if (tx != null) 'tx ${tx!.substring(0, tx!.length < 10 ? tx!.length : 10)}…'].join('  ·  '),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF78858F), fontFamily: 'monospace'),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

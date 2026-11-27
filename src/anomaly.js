@@ -168,26 +168,24 @@ const BATCH_SQL = `
 // `hash` is this code's serial hash. A serial the registry doesn't know (a
 // maker that isn't on MedVerify, like Abbott's psverify links) is still traced
 // through MedVerify's own scan log, just without a pharmacy or batch to compare.
-export async function anomalyCheck(db, code, { unit, batch }, current, hash = unit?.serial_hash ?? null) {
+export async function anomalyCheck(db, code, { unit, batch, custody: registered = null }, current, hash = unit?.serial_hash ?? null) {
   if (!code.unitLevel) return unsure('This code is shared by every pack in the batch, so its scans cannot be traced to one pack');
   const key = unit?.serial_hash ?? hash;
   if (!key) return unsure('This serial is not registered, so there is no pack to trace');
 
+  // A regulator who lifted a suspension has reviewed every scan up to then:
+  // judge only the scans since, or the same pack would be suspended again.
+  const { rows: [lift] } = await db.query('SELECT max(lifted_at) AS at FROM suspensions WHERE serial_hash = $1', [key]);
   const history = await db.query(
-    'SELECT scanned_at, lat, lon, device_id FROM scans WHERE serial_hash = $1 ORDER BY scanned_at',
-    [key],
+    'SELECT scanned_at, lat, lon, device_id FROM scans WHERE serial_hash = $1 AND scanned_at > $2 ORDER BY scanned_at',
+    [key, lift?.at ?? new Date(0)],
   );
-  // Pharmacy, batch and timeline come from the registry, so only a registered pack has them.
-  const shop = unit
-    ? await db.query('SELECT lat, lon, occurred_at FROM custody_events WHERE serial_hash = $1 AND lat IS NOT NULL ORDER BY occurred_at DESC LIMIT 1', [key])
-    : { rows: [] };
+  // Pharmacy, batch and timeline come from the registry (src/ledgers.js:
+  // getCustody), so only a registered pack has them. Once a pack is at a
+  // pharmacy, no customer can have scanned it before it arrived there.
   const contagion = batch ? await db.query(BATCH_SQL, [batch.batch_id]) : { rows: [] };
-
-  // Once a pack is at a pharmacy, its latest hand-over is the delivery to it:
-  // no customer can have scanned it before then.
-  const delivered = ['AT_PHARMACY', 'DISPENSED'].includes(unit?.status);
-  const custody = unit ? { status: unit.status, arrivedAt: delivered ? shop.rows[0]?.occurred_at?.getTime() ?? null : null } : null;
+  const custody = unit ? { status: unit.status, arrivedAt: registered?.arrivedAt ?? null } : null;
 
   const past = history.rows.map((r) => ({ at: r.scanned_at.getTime(), lat: r.lat, lon: r.lon, phone: r.device_id }));
-  return judgeScans(past, current, { shop: shop.rows[0] ?? null, batch: contagion.rows[0] ?? null, custody });
+  return judgeScans(past, current, { shop: registered?.shop ?? null, batch: contagion.rows[0] ?? null, custody });
 }

@@ -43,8 +43,10 @@ export function ledgerCheck(code, { unit, batch, drug }, today) {
   const problems = [];
   const add = (verdict, score, hard, signal, detail) => problems.push({ verdict, score, hard, evidence: note(signal, detail) });
 
+  // Suspended: its code was found copied, and a regulator is reviewing it. Not
+  // decisive: the person scanning may hold the original pack.
   if (unit?.status === 'SUSPENDED') {
-    add('CLONE_SUSPECTED', 1, true, 'unit_status', 'This serial was suspended after its code was found copied onto other packs');
+    add('CLONE_SUSPECTED', 1, false, 'unit_status', 'This serial was suspended after its code was found copied onto other packs');
   }
   if (code.gtin && code.gtin !== batch.gtin) {
     add('MISMATCH', 1, true, 'gtin_mismatch', `This code belongs to ${drugName(drug)}, but the pack is printed with a different product code`);

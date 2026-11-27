@@ -12,14 +12,17 @@ import { ledgerCheck, recallCheck } from './checks.js';
 import { AgentResult, ScanVerdict } from './contracts/verdict.js';
 import { isoDay } from './format.js';
 import { fuse } from './fusion.js';
-import { getBatch, getDrug, getUnit } from './ledger.js';
+import { databaseLedger } from './ledgers.js';
 import { parseCode, serialHash } from './parsers/index.js';
 import { webCheck } from './web-agent.js';
 
 export class VerificationUnavailable extends Error {}
 
 // web: how the web agent reaches the internet ({ open, lookUp, render, reader, agent }). Tests pass fakes.
-export function createVerifier({ db, narrator, salt, now = () => new Date(), web = {} }) {
+// ledger: where the registry is read (src/ledgers.js); the database unless given.
+// onCopied: called after a scan whose code looks copied, with the pack registered
+// (src/suspensions.js suspends it on the ledger). None: nothing is done.
+export function createVerifier({ db, narrator, salt, now = () => new Date(), web = {}, ledger = databaseLedger(db), onCopied = null }) {
   return async function verify({ payload, symbology, location = null, device_id = null, printed_batch = null, printed_name = null }) {
     let code = parseCode(payload, symbology); // throws ParseError if the code is unreadable
     // A plain barcode or a bare link carries no batch; the person may have typed the one printed on the pack.
@@ -30,7 +33,7 @@ export function createVerifier({ db, narrator, salt, now = () => new Date(), web
     // 1. Look the pack up once, so every check sees the same record.
     let record;
     try {
-      record = await lookUp(db, code, hash);
+      record = await lookUp(ledger, code, hash);
     } catch (err) {
       throw new VerificationUnavailable('the registry could not be read', { cause: err });
     }
@@ -78,26 +81,41 @@ export function createVerifier({ db, narrator, salt, now = () => new Date(), web
       narrative,
       alternatives: [], // Phase 6
       warnings: decision.warnings,
+      // The pack's journey, from whichever ledger holds it.
+      registry: record.unit ? { source: ledger.kind, trail: record.trail } : null,
       scanned_at: scannedAt.toISOString(),
     });
 
     // The server sends the verdict first, then calls save() — logging never slows the answer.
     // Every scan is kept, even unknown serials: the scan log is Phase 4's evidence.
-    const save = () => saveScan(db, { verdict, code, hash, location, device_id, scannedAt });
+    // A registered pack whose code looks copied is reported, after the scan is saved.
+    const anomaly = results.find((r) => r.agent === 'anomaly');
+    const copied = onCopied && record.unit && anomaly?.verdict === 'CLONE_SUSPECTED';
+    const save = async () => {
+      await saveScan(db, { verdict, code, hash, location, device_id, scannedAt });
+      if (copied) {
+        const reason = anomaly.evidence.find((e) => e.detail)?.detail ?? 'its code was found copied';
+        await onCopied({ hash, unit: record.unit, batchId: record.unit.batch_id, reason });
+      }
+    };
     return { verdict, save };
   };
 }
 
-// Find the pack's registry record: its unit, batch and drug (any may be missing).
-async function lookUp(db, code, hash) {
+// Find the pack's registry record: its unit, batch and drug (any may be
+// missing), and for a registered pack its journey and where it was delivered.
+async function lookUp(ledger, code, hash) {
   if (code.scheme === 'GTIN_ONLY') {
-    return { unit: null, batch: null, drug: await getDrug(db, code.gtin) };
+    return { unit: null, batch: null, drug: await ledger.getDrug(code.gtin), trail: [], custody: null };
   }
-  const unit = hash ? await getUnit(db, hash) : null;
+  const unit = hash ? await ledger.getUnit(hash) : null;
   const batchId = hash ? unit?.batch_id : code.batch; // a serial's batch comes from the registry, not the print
-  const batch = batchId ? await getBatch(db, batchId) : null;
+  const batch = batchId ? await ledger.getBatch(batchId) : null;
   const gtin = batch?.gtin ?? code.gtin;
-  return { unit, batch, drug: gtin ? await getDrug(db, gtin) : null };
+  const drug = gtin ? await ledger.getDrug(gtin) : null;
+  const trail = unit && batch ? await ledger.getTrail(unit, batch) : [];
+  const custody = unit ? await ledger.getCustody(unit, trail) : null;
+  return { unit, batch, drug, trail, custody };
 }
 
 // Run one check. If it crashes, report ERROR instead of crashing the scan.

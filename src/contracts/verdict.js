@@ -109,6 +109,23 @@ export const Alternative = z.object({
   note: z.string().nullable().default(null),
 });
 
+/** One step of a pack's journey, as the registry recorded it. */
+export const TrailStep = z.object({
+  step: z.enum(['MADE', 'SHIPPED', 'RECEIVED', 'AT_PHARMACY', 'DISPENSED', 'SUSPENDED', 'REINSTATED', 'RECALLED']),
+  /** The business the step is about: the maker, where a shipment went, who holds the pack. */
+  who: z.string().nullable().default(null),
+  at: z.string().nullable().default(null),
+  /** The ledger transaction that recorded it. Null from the database. */
+  tx: z.string().nullable().default(null),
+});
+
+/** Where the registry record came from, and the pack's journey in it. Null when the pack is not registered. */
+export const RegistryRef = z.object({
+  /** database: MedVerify's own; local-chaincode: the MedTrace chaincode without a Fabric network; fabric: a Hyperledger Fabric network. */
+  source: z.enum(['database', 'local-chaincode', 'fabric']),
+  trail: z.array(TrailStep).default([]),
+});
+
 /** The response body of `GET /mock/scan` now, and `POST /scan` from Phase 2. */
 export const ScanVerdict = z.object({
   scan_id: z.string().uuid(),
@@ -123,6 +140,7 @@ export const ScanVerdict = z.object({
   narrative: z.string().nullable().default(null),
   alternatives: z.array(Alternative).default([]),
   warnings: z.array(z.string()).default([]),
+  registry: RegistryRef.nullable().default(null),
   scanned_at: z.string().datetime({ offset: true }),
 });
 

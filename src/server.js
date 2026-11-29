@@ -152,8 +152,8 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   const db = await openDatabase(process.env.DB_DIR ?? '.data/pglite');
   const narrator = narratorFromEnv();
   // The web agent opens pages that need JavaScript in Chrome or Edge, if this machine has one.
-  // If an API key is set, Claude reads the pages its rules can't, and an AI agent
-  // (Claude with a browser) takes over when the fixed steps find no answer.
+  // If GEMINI_API_KEY is set, Gemini reads the pages its rules can't, and an AI agent
+  // (Gemini with a browser) takes over when the fixed steps find no answer.
   const reader = readerFromEnv();
   const render = browserPath() ? renderPage : null;
   const agent = webAgentFromEnv({ open: fetchPage, render, type: render ? typeIntoPage : null });
@@ -174,8 +174,8 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   // copied on the ledger, for a regulator to review (src/suspensions.js).
   const onCopied = ledger.chain && process.env.AUTO_SUSPEND === 'on' ? suspender({ db, chain: ledger.chain }) : null;
   const verify = createVerifier({ db, narrator, salt: SERIAL_SALT, web: { render, reader, agent }, ledger: ledger.registry, onCopied });
-  console.log(`web agent: browser ${browserPath() ?? 'none (set CHROME_PATH)'} · pages read by ${reader.usesClaude ? 'rules, then Claude' : 'rules only'}`
-    + ` · AI agent ${agent ? 'on' : 'off (set ANTHROPIC_API_KEY)'}`);
+  console.log(`web agent: browser ${browserPath() ?? 'none (set CHROME_PATH)'} · pages read by ${reader.usesAI ? 'rules, then Gemini' : 'rules only'}`
+    + ` · AI agent ${agent ? 'on' : 'off (set GEMINI_API_KEY)'}`);
 
   const { rows } = await db.query('SELECT count(*)::int AS units FROM units');
   console.log(`registry: ${ledger.kind}${ledger.kind === 'database' ? ` (${rows[0].units} units)` : ''} · explanations: ${narrator.source}`);

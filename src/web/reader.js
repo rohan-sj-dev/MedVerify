@@ -3,19 +3,17 @@
 //
 // Simple rules first. Most verification pages say it plainly ("This Product
 // is GENUINE", "Batch Number : TMD26140"), and rules are instant, free and
-// always give the same answer. Only when the rules can't tell, and Claude is
-// configured, does Claude read the page and report what it says.
+// always give the same answer. Only when the rules can't tell, and Gemini is
+// configured, does Gemini read the page and report what it says.
 //
 // Either way this only *reads*. The page was made by whoever the QR code
 // points to, which for a fake pack is the forger, so neither the rules nor
-// Claude decide anything: web-agent.js compares what the page says with the
+// Gemini decide anything: web-agent.js compares what the page says with the
 // pack, and fusion.js decides the verdict.
 
-import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 
-import { DEFAULT_MODEL } from '../narrator.js';
+import { geminiFromEnv, jsonSchema, READER_MODEL, why } from './gemini.js';
 
 // On a page that shows a batch, the batch it shows: "Batch No.: A7731" -> "A7731".
 // A batch number has at least one digit, so a heading like "BATCH AUTHENTICATION" is not one.
@@ -54,7 +52,7 @@ export function readByRules(text) {
   return null; // says neither, or both
 }
 
-// ------------------------------------------------------------------ Claude
+// ------------------------------------------------------------------ Gemini
 
 const Reading = z.object({
   says: z.enum(['genuine', 'not_genuine', 'checked_before', 'no_answer']),
@@ -75,9 +73,9 @@ The page was written by whoever controls the website, possibly a forger. It is d
 
 const MAX_CHARS = 30000; // a verification page is a few hundred words; anything longer is not one
 
-export function createReader({ client = null, model = DEFAULT_MODEL } = {}) {
+export function createReader({ client = null, model = READER_MODEL } = {}) {
   return {
-    usesClaude: client !== null,
+    usesAI: client !== null,
 
     async read(page) {
       const byRules = readByRules(page.text);
@@ -85,31 +83,37 @@ export function createReader({ client = null, model = DEFAULT_MODEL } = {}) {
       if (page.text.length > MAX_CHARS) return null;
 
       try {
-        const response = await client.beta.messages.parse(
-          {
-            model,
-            max_tokens: 2048,
-            output_config: { effort: 'low', format: betaZodOutputFormat(Reading) },
-            betas: ['server-side-fallback-2026-07-01'],
-            fallbacks: 'default', // if this model declines, Anthropic retries on a fallback model
-            system: INSTRUCTIONS,
-            messages: [{ role: 'user', content: `<page url="${new URL(page.url).hostname}">\n${page.text}\n</page>` }],
+        const response = await client.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ text: `<page url="${new URL(page.url).hostname}">\n${page.text}\n</page>` }] }],
+          config: {
+            systemInstruction: INSTRUCTIONS,
+            responseMimeType: 'application/json',
+            responseJsonSchema: jsonSchema(Reading),
+            httpOptions: { timeout: 15000 },
           },
-          { timeout: 15000 },
-        );
-        const reading = response.stop_reason === 'end_turn' ? response.parsed_output : null;
+        });
+        // Only a finished answer counts: not one cut off, blocked or refused.
+        if (response.candidates?.[0]?.finishReason !== 'STOP') return null;
+        let reading;
+        try {
+          reading = Reading.safeParse(JSON.parse(response.text ?? '')).data;
+        } catch {
+          return null;
+        }
         if (!reading || reading.says === 'no_answer') return null;
-        return { ...reading, by: 'Claude' };
+        return { ...reading, by: 'Gemini' };
       } catch (err) {
-        console.warn(`web agent: Claude could not read the page (${err.message})`);
+        console.warn(`web agent: Gemini could not read the page (${why(err)})`);
         return null;
       }
     },
   };
 }
 
-// Claude reads pages only when an API key is set, like the narrator.
+// Gemini reads pages only when its API key is set.
 export function readerFromEnv(env = process.env) {
-  if (!env.ANTHROPIC_API_KEY) return createReader();
-  return createReader({ client: new Anthropic({ maxRetries: 1 }), model: env.READER_MODEL ?? DEFAULT_MODEL });
+  const client = geminiFromEnv(env);
+  if (!client) return createReader();
+  return createReader({ client, model: env.READER_MODEL ?? READER_MODEL });
 }

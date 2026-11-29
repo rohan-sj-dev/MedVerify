@@ -190,7 +190,8 @@ it and the manifest reference once the gateway is HTTPS.
 `POST /scan` checks a pack against the registry: was the serial issued, does the printed
 batch, product and expiry match the record, is it expired or recalled. The verdict is decided
 in plain code (`fusion.js`); Claude only writes the explanation, and only when
-`ANTHROPIC_API_KEY` is set.
+`ANTHROPIC_API_KEY` is set. The AI web agent and page reader run on Gemini's
+free tier when `GEMINI_API_KEY` is set (see docs/web-agent-walkthrough.md).
 
 ```bash
 npm run seed     # demo registry + samples/index.html (stop the server first)
@@ -257,7 +258,46 @@ scan `suspect-copied-code` from `samples/index.html` to see it. Line-by-line exp
 
 ---
 
-## Next: Phase 5
+## Phase 5 — the supply chain on Hyperledger Fabric
 
-Connect the Fabric registry (Subhajit's `src/hyperledger/`) behind the same `getDrug` / `getBatch`
-/ `getUnit` functions as `ledger.js`.
+The registry now lives on a Hyperledger Fabric ledger shared by the companies
+that handle a pack, with no single company in control. Subhajit's MedTrace
+chaincode (`src/hyperledger/chaincode`) holds the rules: only a drug's own
+manufacturer makes its batches and packs; a pack changes hands only when the
+receiver accepts it; a recall reaches every pack of a batch in one write; a
+pack can be suspended until a regulator reviews it. (The server can suspend
+packs whose code looks copied, but doesn't by default: shoppers scan packs in
+the pharmacy before buying, so many phones on one pack is normal there.)
+
+- **Staff** sign in on the app and act as their business: the manufacturer
+  makes packs (DataMatrix codes to print), distributors and pharmacies ship and
+  receive them by scanning, the pharmacy sells, the regulator recalls and
+  reviews suspensions. Every action is a ledger transaction signed with that
+  business's own Fabric identity.
+- **Consumers** scan as before. The verdict now reads the same ledger, and the
+  result shows the pack's journey, each step with its transaction.
+- **`LEDGER`** chooses the ledger for both: `fabric` (a real network),
+  `local-chaincode` (the same chaincode inside the server, no Docker) or
+  `database` (no staff side).
+
+```bash
+# once: Docker in WSL, then the network (in Ubuntu)
+bash src/hyperledger/network/up.sh
+# then, on Windows, with LEDGER=fabric in .env
+npm run demo:setup      # businesses, their Fabric identities, staff logins
+npm start
+npm run demo:check      # rehearses the whole demo against the server in ~25 s
+```
+
+Run on 27 Nov 2026 on a Windows 11 laptop with Fabric 2.5.16 in WSL 2: every
+step of the demo, including the copy attack, works on the real network
+(writes about 2 s, scans about 0.1 s).
+
+- [docs/hyperledger.md](docs/hyperledger.md): how it fits together, setup, the copy-suspension flow
+- [docs/demo.md](docs/demo.md): the 15-minute demo, step by step, and what to do when something breaks
+- [diagrams/plate-8-deployment.mmd](diagrams/plate-8-deployment.mmd), [diagrams/plate-9-supply-chain.mmd](diagrams/plate-9-supply-chain.mmd): as built
+
+**Limits.** `local-chaincode` is not a blockchain: one machine, no
+endorsement. The Fabric network is the test network on one laptop, not
+separate companies' machines. The ledger records no places, so with a chaincode
+registry the "sold far from its pharmacy" check does not run.

@@ -79,7 +79,7 @@ Short on time: do 1–2, 4–7, 11, 12–13, 15.
 | "Drug … already exists" | Registered in an earlier run | Fine: go on to **Create a batch** with it |
 | "Batch … already exists" | Same | Use a new batch number (`B2`, `B3`…) |
 | Scan says **COUNTERFEIT** for a pack you just made | The server is on another ledger (`registry: local-chaincode`), or the packs were made on another run of the network (`up.sh` starts a new, empty one) | Check `.env` says `LEDGER=fabric` and restart the server; make new packs |
-| Step 11 doesn't turn SUSPECT | Fewer than 6 different phones scanned it | Count the phones; each must be a different device |
+| Step 11 doesn't turn SUSPECT | Fewer than 6 different phones scanned it **since it was sold** (scans before the sale are shoppers checking, and don't count) | Count the phones after step 8; each must be a different device |
 | Nothing works on the day | | Fallback without Fabric: `LEDGER=local-chaincode` in `.env`, `npm run demo:setup`, `npm start`. Same app, same steps; the card then says the record is from a test copy of the contract, not a live network |
 
 ## After

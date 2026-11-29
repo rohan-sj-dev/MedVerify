@@ -11,9 +11,9 @@
 //      lists the batches it made — often a page or two away, sometimes as a
 //      CSV file. Pages that fill themselves in with JavaScript are opened in
 //      a headless browser (web/browser.js); what they say is read by rules,
-//      or by Claude when the rules can't tell (web/reader.js).
+//      or by Gemini when the rules can't tell (web/reader.js).
 //   3. When none of that gives an answer, or the pack has no link at all,
-//      hands over to an AI agent (web/agent.js): Claude, which can open
+//      hands over to an AI agent (web/agent.js): Gemini, which can open
 //      pages, type the batch into a maker's batch checker and search the web
 //      for the maker's verification page, and must quote what it finds.
 //   2. Searches CDSCO's lists of batches found spurious (fake) or not of
@@ -32,7 +32,7 @@ import { lookUpBarcode } from './web/barcode.js';
 import { fetchPage, findLeads } from './web/link.js';
 import { batchOnPage, createReader, readByRules } from './web/reader.js';
 
-const RULES_ONLY = createReader(); // reads pages by rules alone; server.js passes one that can use Claude
+const RULES_ONLY = createReader(); // reads pages by rules alone; server.js passes one that can use Gemini
 const note = (signal, value, detail) => ({ signal, value, unit: null, detail });
 
 // Words that say what form a medicine is, not which medicine it is.
@@ -256,7 +256,7 @@ async function checkLink(address, { batch, words, gtin, open, render, reader, ag
     return { note: note('link_failed', null, `The website this QR code links to could not be opened (${printed(problem.message, 60)})`) };
   }
 
-  // 3. Read what the page says: the rules again, then Claude if they can't tell.
+  // 3. Read what the page says: the rules again, then Gemini if they can't tell.
   const reading = await reader.read(shown);
   if (reading) return fromReading(reading, shown, batch);
   const site = siteOf(shown);

@@ -1,36 +1,47 @@
 flowchart TB
-    subgraph DEV["Device :: Android / iOS"]
-      FA["MedVerify App<br/>Flutter + ML Kit"]
-    end
-
-    subgraph HOST["Server node :: Docker Compose"]
-      direction TB
-      API["api :: Fastify<br/>node :3000"]
-      AGT["agents :: Node workers"]
-      PG[("postgres :: PG16 + PostGIS<br/>:5432")]
-      RD[("redis :: cache + queue<br/>:6379")]
-    end
-
-    subgraph FAB["Fabric network :: 2.5"]
+    subgraph DEV["Phones :: Android"]
       direction LR
-      PEER1["peer0.manufacturer"]
-      PEER2["peer0.distributor"]
-      PEER3["peer0.regulator"]
-      ORD["orderer"]
-      CC["chaincode :: medtrace (Go)"]
+      FA["MedVerify App :: Flutter + ML Kit<br/>consumer: scan a pack"]
+      FS["MedVerify App :: staff sign-in<br/>make · ship · receive · sell · recall · review"]
     end
 
-    EXT["Claude API<br/>claude-sonnet-5"]
-    FEEDS["CDSCO / WHO<br/>recall feeds"]
+    subgraph HOST["Server :: Windows 11 laptop"]
+      direction TB
+      API["api :: Express 5<br/>node 22.23 :3000"]
+      PGL[("PGlite :: Postgres in process<br/>scans · logins · CDSCO alerts")]
+      WAL[("wallet/ :: one Fabric identity<br/>per business")]
+      CHR["Chrome :: headless<br/>pages built with JavaScript"]
+    end
 
-    FA -->|"HTTPS / REST"| API
-    API --> AGT
-    AGT -->|"SQL + PostGIS"| PG
-    AGT -->|"cache"| RD
-    AGT -->|"HTTPS"| EXT
-    AGT -->|"poll 6h"| FEEDS
-    AGT -->|"gRPC / mTLS<br/>fabric-gateway, in process"| PEER1
-    PEER1 --- ORD
-    PEER2 --- ORD
-    PEER3 --- ORD
-    PEER1 --- CC
+    subgraph WSL["WSL 2 :: Ubuntu 24.04 + Docker Engine 29"]
+      subgraph FAB["Hyperledger Fabric 2.5 :: channel medtrace"]
+        direction LR
+        P1["peer0.org1<br/>manufacturer · distributor"]
+        P2["peer0.org2<br/>pharmacy"]
+        P3["peer0.org3<br/>regulator · MedVerify server"]
+        ORD["orderer"]
+        CA["CAs :: org1 · org2 · org3"]
+        CC["chaincode :: medtrace<br/>TypeScript, on all three"]
+      end
+    end
+
+    EXT["Claude API<br/>optional: explanations, page reading"]
+    FEEDS["CDSCO portal<br/>spurious / NSQ lists, daily"]
+    MAKERS["Maker verification sites<br/>linked from QR codes"]
+
+    FA -->|"HTTP / REST :: POST /scan"| API
+    FS -->|"HTTP / REST :: Bearer token"| API
+    API --- PGL
+    API --- WAL
+    API --> CHR
+    API -->|"gRPC / TLS :: fabric-gateway,<br/>signed as the business"| P1
+    API -->|"gRPC / TLS"| P2
+    API -->|"gRPC / TLS :: scans read<br/>as medverify-server"| P3
+    API -->|"enroll a business"| CA
+    P1 --- ORD
+    P2 --- ORD
+    P3 --- ORD
+    P1 & P2 & P3 --- CC
+    API -->|"HTTPS"| EXT
+    API -->|"HTTPS"| FEEDS
+    API -->|"HTTPS"| MAKERS

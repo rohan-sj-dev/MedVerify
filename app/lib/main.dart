@@ -1,14 +1,12 @@
-/// Scans a pack, sends the payload to the gateway for parsing, and renders a
-/// verdict. The verdicts are canned in this phase; real agents arrive in
-/// Phase 2 and nothing in this app changes when they do, because both speak
-/// the same frozen contract.
+/// The home screen: consumers scan a pack and get its verdict; staff of the
+/// supply chain's companies sign in to record each pack's journey on the ledger.
 library;
 
 import 'package:flutter/material.dart';
 
 import 'api.dart';
-import 'result_screen.dart';
 import 'scan_screen.dart';
+import 'staff/staff_home.dart';
 import 'theme.dart';
 
 void main() => runApp(const MedVerifyApp());
@@ -22,6 +20,12 @@ class MedVerifyApp extends StatelessWidget {
       title: 'MedVerify',
       theme: buildTheme(),
       debugShowCheckedModeBanner: false,
+      // Android draws apps edge to edge, under the navigation keys. Keep every
+      // screen and dialog above them; the strip behind the keys is plain background.
+      builder: (context, child) => ColoredBox(
+        color: const Color(0xFFF2F4F6),
+        child: SafeArea(top: false, child: child!),
+      ),
       home: const HomeScreen(),
     );
   }
@@ -41,21 +45,6 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _api.close();
     super.dispose();
-  }
-
-  Future<void> _openFixture(String testCase) async {
-    try {
-      final verdict = await _api.mockScan(testCase);
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => ResultScreen(verdict: verdict, parsed: null)),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not reach ${_api.baseUrl}. Is the gateway running?')),
-      );
-    }
   }
 
   @override
@@ -86,40 +75,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
             ),
-            const SizedBox(height: 40),
-            const Divider(),
-            const SizedBox(height: 16),
-            
-            const SizedBox(height: 6),
-            const Text(
-              'Verdicts are canned in this phase, so every screen can be reviewed without '
-              'a registry behind it.',
-              style: TextStyle(fontSize: 13, color: Color(0xFF78858F), height: 1.4),
-            ),
-            const SizedBox(height: 14),
-            for (final (label, testCase) in const [
-              ('Genuine, serialised pack', 'genuine'),
-              ('Genuine, batch-level code', 'batch_level'),
-              ('Suspect — cloned code', 'suspect'),
-              ('Counterfeit — serial never issued', 'counterfeit'),
-              ('Retail barcode, not serialised', 'not_serialized'),
-              ('Not in registry — alerts searched', 'unverified'),
-            ])
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: OutlinedButton(
-                  onPressed: () => _openFixture(testCase),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    alignment: Alignment.centerLeft,
-                  ),
-                  child: Text(label),
-                ),
+            const SizedBox(height: 12),
+            // Manufacturers, distributors, pharmacies and regulators record each
+            // pack's journey on the ledger; a consumer's scan reads it back.
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => StaffLoginScreen(baseUrl: _api.baseUrl)),
               ),
-            const SizedBox(height: 20),
-            Text(
-              'Gateway: ${_api.baseUrl}',
-              style: const TextStyle(fontSize: 11.5, color: Color(0xFF9AA5AE)),
+              icon: const Icon(Icons.badge_outlined),
+              label: const Text('Staff sign in'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
             ),
           ],
         ),

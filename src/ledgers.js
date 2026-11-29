@@ -19,7 +19,7 @@
 //
 //   getDrug(gtin) · getBatch(batchId) · getUnit(serialHash)   -> a record, or null
 //   getTrail(unit, batch)    -> the pack's journey: [{ step, who, at, tx }], oldest first
-//   getCustody(unit, trail)  -> { shop: {lat, lon} | null, arrivedAt: ms | null } for the copy check
+//   getCustody(unit, trail)  -> { shop: {lat, lon} | null, arrivedAt: ms | null, soldAt: ms | null } for the copy check
 //
 // step is MADE, SHIPPED, RECEIVED, AT_PHARMACY, DISPENSED, SUSPENDED,
 // REINSTATED or RECALLED. `tx` is the ledger transaction that recorded it
@@ -56,7 +56,8 @@ export function databaseLedger(db) {
       return trail;
     },
 
-    // Where its pharmacy is, and when the pack got there.
+    // Where its pharmacy is, when the pack got there, and when it was sold
+    // (a sold pack's last status change is its sale).
     async getCustody(unit) {
       const { rows } = await db.query(
         'SELECT lat, lon, occurred_at FROM custody_events WHERE serial_hash = $1 AND lat IS NOT NULL ORDER BY occurred_at DESC LIMIT 1',
@@ -66,6 +67,7 @@ export function databaseLedger(db) {
       return {
         shop: rows[0] ? { lat: rows[0].lat, lon: rows[0].lon } : null,
         arrivedAt: delivered ? rows[0]?.occurred_at?.getTime() ?? null : null,
+        soldAt: unit.status === 'DISPENSED' && unit.updated_at ? new Date(unit.updated_at).getTime() : null,
       };
     },
   };
@@ -125,11 +127,16 @@ export function chaincodeLedger(chain, reader = null) {
     },
 
     // The ledger records no places, so there is no pharmacy location to compare
-    // against; when the pack reached its pharmacy is in its history.
+    // against; when the pack reached its pharmacy, and when it was sold, are in its history.
     async getCustody(unit, trail) {
       const delivered = ['AT_PHARMACY', 'DISPENSED'].includes(unit.status);
       const arrival = trail.findLast((s) => s.step === 'AT_PHARMACY');
-      return { shop: null, arrivedAt: delivered && arrival ? Date.parse(arrival.at) : null };
+      const sale = trail.findLast((s) => s.step === 'DISPENSED');
+      return {
+        shop: null,
+        arrivedAt: delivered && arrival ? Date.parse(arrival.at) : null,
+        soldAt: sale?.at ? Date.parse(sale.at) : null,
+      };
     },
   };
 }

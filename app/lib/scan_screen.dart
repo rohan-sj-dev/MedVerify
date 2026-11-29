@@ -93,11 +93,7 @@ class _ScanScreenState extends State<ScanScreen> {
           barrierDismissible: false,
           builder: (_) => _PrintedDialog(
             askName: plainBarcode,
-            why: bareLink
-                ? "This QR code opens a website. If the pack shows a batch number (B.No.), type it to "
-                    'check it against what the website says. You can skip this.'
-                : 'A barcode is the same on every pack, so it cannot be checked alone. Type the batch number '
-                    "(B.No.) and the name printed on the pack to check them against CDSCO alerts and the maker's website.",
+            why: bareLink ? 'Enter the batch number (B.No.) printed on the pack.' : 'Enter the batch number (B.No.) and name printed on the pack.',
           ),
         );
         if (!mounted) return;

@@ -1,7 +1,7 @@
 flowchart LR
     APP["Flutter App<br/>scanner + camera + GPS"]
 
-    subgraph GW["API Gateway  (Fastify / Node)"]
+    subgraph GW["API Gateway  (Express / Node)"]
       PARSE["Code Parser<br/>GS1 / CDSCO / EAN"]
       ORCH["Orchestrator"]
       FUSE["Fusion Engine<br/>deterministic rules"]

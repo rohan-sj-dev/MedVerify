@@ -427,10 +427,9 @@ class _SupplyChainCard extends StatelessWidget {
 
   // Where the record lives, said plainly: only Fabric is a real blockchain.
   String get _source => switch (registry.source) {
-        RegistrySource.fabric => 'Recorded on the Hyperledger Fabric blockchain, where each step is a transaction no one company can change.',
-        RegistrySource.localChaincode =>
-          'Recorded by the MedTrace blockchain contract, running on the MedVerify server for testing (not on a live network).',
-        RegistrySource.database => "Recorded in MedVerify's registry database.",
+        RegistrySource.fabric => 'Recorded on Hyperledger Fabric.',
+        RegistrySource.localChaincode => 'Recorded on a test copy of the ledger.',
+        RegistrySource.database => 'Recorded in the MedVerify registry.',
       };
 
   @override

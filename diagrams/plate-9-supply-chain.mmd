@@ -1,0 +1,43 @@
+sequenceDiagram
+    autonumber
+    actor M as Manufacturer
+    actor D as Distributor
+    actor P as Pharmacy
+    actor R as Regulator
+    actor C as Consumer
+    participant S as MedVerify server
+    participant L as Fabric ledger<br/>(MedTrace chaincode)
+
+    M->>S: make packs (batch B1, count 3)
+    S->>L: CommissionUnits(B1, [hash1, hash2, hash3]) as manufacturer
+    L-->>S: committed (tx)
+    S-->>M: labels to print (serials shown once)
+
+    M->>S: ship scanned packs to distributor
+    S->>L: Ship(hashes, Org1MSP:dist) as manufacturer
+    D->>S: receive scanned packs
+    S->>L: Receive(hashes) as distributor
+    Note over L: ownership passes only when the receiver accepts
+    D->>S: ship to pharmacy
+    S->>L: Ship(hashes, Org2MSP:pharm) as distributor
+    P->>S: receive
+    S->>L: Receive(hashes) as pharmacy
+
+    C->>S: scan pack 1
+    S->>L: GetUnit(hash1), GetUnitHistory(hash1) as server
+    L-->>S: AT_PHARMACY, every version with its tx
+    S-->>C: GENUINE + journey: made > shipped > received > shipped > delivered
+
+    P->>S: sell pack 1
+    S->>L: Dispense(hash1) as pharmacy
+
+    C->>S: the same code scanned on many phones (copies)
+    S-->>C: SUSPECT
+    S->>L: Suspend(hash1, reason) as server
+    R->>S: list suspended packs, lift one
+    S->>L: LiftSuspension(hash1) as regulator
+
+    R->>S: recall batch B1
+    S->>L: RecallBatch(B1, reason) as regulator
+    C->>S: scan pack 2
+    S-->>C: SUSPECT: batch recalled

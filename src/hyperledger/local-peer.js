@@ -57,6 +57,7 @@ export function createLocalPeer(db, { now = () => new Date() } = {}) {
     const txId = randomUUID().replaceAll('-', '');
     const txTime = now();
     const writes = [];
+    let event = null; // the chaincode emits one event per transaction
     const attributes = { 'medverify.business': caller.business, 'medverify.role': caller.role };
 
     const ctx = {
@@ -72,7 +73,9 @@ export function createLocalPeer(db, { now = () => new Date() } = {}) {
         putState: async (key, value) => {
           writes.push([key, value]);
         },
-        setEvent: () => {},
+        setEvent: (name, payload) => {
+          event = { name, payload };
+        },
         getHistoryForKey: async function* (key) {
           const { rows } = await db.query('SELECT tx_id, value, tx_time FROM chain_writes WHERE key = $1 ORDER BY seq DESC', [stored(key)]);
           for (const row of rows) yield { txId: row.tx_id, value: row.value, isDelete: false, timestamp: row.tx_time };
@@ -85,6 +88,14 @@ export function createLocalPeer(db, { now = () => new Date() } = {}) {
       await db.transaction(async (tx) => {
         for (const [key, value] of writes) {
           await tx.query('INSERT INTO chain_writes (tx_id, key, value, tx_time) VALUES ($1, $2, $3, $4)', [txId, stored(key), value, txTime]);
+        }
+        // The app's ledger activity. No blocks, and nobody else to endorse: one machine.
+        if (event) {
+          await tx.query(
+            `INSERT INTO ledger_activity (tx_id, block_number, recorded_at, event, payload, actor, actor_msp, endorsed_by, valid)
+             VALUES ($1, NULL, $2, $3, $4, $5, $6, '{}', true)`,
+            [txId, txTime, event.name, Buffer.from(event.payload).toString('utf8'), caller.business, caller.msp],
+          );
         }
       });
     }

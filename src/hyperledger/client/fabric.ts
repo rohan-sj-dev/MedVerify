@@ -69,6 +69,12 @@ async function send(contract: Contract, name: string, args: string[]) {
   }
 }
 
+// The channel itself, to read its blocks (../blocks.js), connected as `business`
+export async function network(business: string) {
+  const { gateway } = await connection(business);
+  return gateway.getNetwork(CHANNEL);
+}
+
 export async function close(): Promise<void> {
   for (const pending of gateways.values()) (await pending).gateway.close();
   for (const pending of clients.values()) (await pending).close();

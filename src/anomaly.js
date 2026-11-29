@@ -25,7 +25,7 @@ import { distanceKm } from './geo.js';
 // The thresholds. Each comes with the reason it is where it is.
 export const LIMITS = {
   speedKmh: 900, // faster than an airliner: one pack cannot travel that fast
-  phones: 5, // one pack is normally scanned by one or two phones
+  phones: 5, // a sold pack is normally scanned by one or two phones (counted from its sale)
   spreadKm: 100, // scans further apart than a city...
   spreadPhones: 3, // ...count only with 3+ phones: an owner who travels uses the same phone
   offRouteKm: 200, // first scan this far from its pharmacy: sold outside its supply chain
@@ -71,12 +71,20 @@ function fastestHop(located) {
  * @param shop     where the registry delivered the pack: { lat, lon }, or null
  * @param batch    { flagged, scanned }: how many packs of this batch look copied, or null
  * @param custody  what the registry says now: { status, arrivedAt (ms, when it reached
- *                 its pharmacy, or null) }, or null if unknown
+ *                 its pharmacy, or null), soldAt (ms, when it was sold, or null) }, or null if unknown
  */
 export function judgeScans(past, current, { shop = null, batch = null, custody = null } = {}) {
   const scans = [...past, current].sort((a, b) => a.at - b.at);
   const located = scans.filter((s) => s.lat !== null && s.lat !== undefined);
-  const phones = new Set(scans.map((s) => s.phone).filter(Boolean)).size;
+  const phonesIn = (list) => new Set(list.map((s) => s.phone).filter(Boolean)).size;
+  const phones = phonesIn(scans);
+  // Phones only count once a pack is sold. Before that, shoppers check it in
+  // the pharmacy, so many phones on one pack is normal; once sold it belongs to
+  // one buyer, and many phones means its code was copied. With no registry
+  // record there is no sale to go by, so every phone counts.
+  const sold = custody?.soldAt != null || custody?.status === 'DISPENSED';
+  const sinceSale = !custody ? scans : !sold ? [] : custody.soldAt != null ? scans.filter((s) => s.at >= custody.soldAt) : scans;
+  const ownerPhones = phonesIn(sinceSale);
   const spread = located.length ? Math.max(...located.map((s) => distanceKm(located[0], s))) : 0;
   const fastest = fastestHop(located);
   // Only the true first scan can say where the pack was first used. If it had
@@ -91,9 +99,10 @@ export function judgeScans(past, current, { shop = null, batch = null, custody =
     add('CLONE_SUSPECTED', 0.95, note('geo_velocity', Math.round(fastest.kmh), 'km/h',
       `Scanned ${Math.round(fastest.km)} km apart within ${howLong(fastest.ms)} — one pack cannot travel that fast`));
   }
-  if (phones > LIMITS.phones) {
-    add('CLONE_SUSPECTED', 0.9, note('phone_count', phones, 'phones',
-      `Scanned by ${phones} different phones; one pack is normally scanned by one or two`));
+  if (ownerPhones > LIMITS.phones) {
+    add('CLONE_SUSPECTED', 0.9, note('phone_count', ownerPhones, 'phones', sold
+      ? `Scanned by ${ownerPhones} different phones since it was sold; a sold pack is normally scanned by one or two`
+      : `Scanned by ${ownerPhones} different phones; one pack is normally scanned by one or two`));
   }
   // Timeline: the registry says no customer can have this pack yet.
   if (custody && NOT_YET_SOLD[custody.status]) {
@@ -184,7 +193,7 @@ export async function anomalyCheck(db, code, { unit, batch, custody: registered 
   // getCustody), so only a registered pack has them. Once a pack is at a
   // pharmacy, no customer can have scanned it before it arrived there.
   const contagion = batch ? await db.query(BATCH_SQL, [batch.batch_id]) : { rows: [] };
-  const custody = unit ? { status: unit.status, arrivedAt: registered?.arrivedAt ?? null } : null;
+  const custody = unit ? { status: unit.status, arrivedAt: registered?.arrivedAt ?? null, soldAt: registered?.soldAt ?? null } : null;
 
   const past = history.rows.map((r) => ({ at: r.scanned_at.getTime(), lat: r.lat, lon: r.lon, phone: r.device_id }));
   return judgeScans(past, current, { shop: registered?.shop ?? null, batch: contagion.rows[0] ?? null, custody });

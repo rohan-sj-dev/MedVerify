@@ -8,6 +8,8 @@
 //   /drugs, /batches, /shipments  manufacturer (src/routes/manufacturer.js)
 //   /receive, /dispense, /units    pharmacy (src/routes/pharmacy.js)
 //   /suspensions                   regulator (src/routes/regulator.js)
+//   /businesses                    who stock can go to (src/routes/directory.js)
+//   /ledger/activity               what happened on the ledger (src/routes/activity.js)
 
 import express from 'express';
 
@@ -16,10 +18,12 @@ import { openDatabase } from './db.js';
 import { HttpError } from './errors.js';
 import { CASES, fixture } from './fixtures/verdicts.js';
 import { FabricError } from './hyperledger/client/fabric.ts';
-import { ledgerFromEnv } from './ledgers.js';
+import { SERVER_BUSINESS, ledgerFromEnv } from './ledgers.js';
 import { narratorFromEnv } from './narrator.js';
 import { ParseError, isoDate, parseCode, serialHash } from './parsers/index.js';
 import { authRoutes } from './routes/auth.js';
+import { activityRoutes } from './routes/activity.js';
+import { directoryRoutes } from './routes/directory.js';
 import { manufacturerRoutes } from './routes/manufacturer.js';
 import { pharmacyRoutes } from './routes/pharmacy.js';
 import { regulatorRoutes } from './routes/regulator.js';
@@ -48,6 +52,8 @@ export function buildServer({ verify = null, db = null, enroll = null, ledger = 
     app.use(manufacturerRoutes({ db, ledger, salt: SERIAL_SALT }));
     app.use(pharmacyRoutes({ db, ledger, salt: SERIAL_SALT }));
     app.use(regulatorRoutes({ db, ledger }));
+    app.use(directoryRoutes({ db }));
+    app.use(activityRoutes({ db, ledger }));
   }
 
   app.get('/health', (_req, res) => {
@@ -154,8 +160,19 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   // The registry: the database, or the MedTrace chaincode (LEDGER, see src/ledgers.js).
   // With a chaincode, staff actions are written there and scans read from there.
   const ledger = await ledgerFromEnv(db);
-  // With a chaincode, a registered pack whose code is found copied is suspended on the ledger.
-  const onCopied = ledger.chain ? suspender({ db, chain: ledger.chain }) : null;
+  // On Fabric, keep a copy of the ledger's events for the app's activity screen:
+  // every block, from the first, then each new one. (The local chain records its own.)
+  let stopFollowing = () => {};
+  if (ledger.kind === 'fabric') {
+    const { network } = await import('./hyperledger/client/fabric.ts');
+    const { followBlocks } = await import('./hyperledger/blocks.js');
+    stopFollowing = await followBlocks({ db, network: () => network(process.env.LEDGER_READER ?? SERVER_BUSINESS) });
+  }
+  // Off by default: shoppers scan a pack in the pharmacy before buying it, so
+  // many phones on one pack is normal there, and suspending it would wrongly
+  // block a genuine pack. AUTO_SUSPEND=on suspends a pack whose code looks
+  // copied on the ledger, for a regulator to review (src/suspensions.js).
+  const onCopied = ledger.chain && process.env.AUTO_SUSPEND === 'on' ? suspender({ db, chain: ledger.chain }) : null;
   const verify = createVerifier({ db, narrator, salt: SERIAL_SALT, web: { render, reader, agent }, ledger: ledger.registry, onCopied });
   console.log(`web agent: browser ${browserPath() ?? 'none (set CHROME_PATH)'} · pages read by ${reader.usesClaude ? 'rules, then Claude' : 'rules only'}`
     + ` · AI agent ${agent ? 'on' : 'off (set ANTHROPIC_API_KEY)'}`);
@@ -182,5 +199,5 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   }
 
   // Close cleanly on Ctrl+C: PGlite saves to disk, and Fabric connections should be closed.
-  process.on('SIGINT', () => server.close(() => closeBrowser().then(ledger.close).then(() => db.close()).finally(() => process.exit(0))));
+  process.on('SIGINT', () => server.close(() => closeBrowser().then(stopFollowing).then(ledger.close).then(() => db.close()).finally(() => process.exit(0))));
 }

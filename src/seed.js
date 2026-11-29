@@ -91,6 +91,8 @@ export async function seedDemo(db, { salt = DEV_SALT, now = new Date() } = {}) {
         SET occurred_at = $1::timestamptz - CASE to_org WHEN $2 THEN interval '40 days' ELSE interval '30 days' END`,
     [now.toISOString(), DISTRIBUTOR.org],
   );
+  // And the sales 25 days ago, as seedChain does: the copy check counts phones from the sale.
+  await db.query(`UPDATE units SET updated_at = $1::timestamptz - interval '25 days' WHERE status = 'DISPENSED'`, [now.toISOString()]);
 
   await recallBatch(db, 'B5590', REGULATOR);
   await addRecall(db, {

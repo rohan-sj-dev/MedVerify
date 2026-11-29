@@ -32,7 +32,11 @@ export function replay(world) {
       for (let i = 0; i < unit.scans.length; i++) {
         // Everything before scan i is the history; scan i is "now".
         const now = unit.scans[i].at;
-        const custody = { status: statusAt(unit, now), arrivedAt: unit.atShop && unit.atShop <= now ? unit.atShop : null };
+        const custody = {
+          status: statusAt(unit, now),
+          arrivedAt: unit.atShop && unit.atShop <= now ? unit.atShop : null,
+          soldAt: unit.sold && unit.sold <= now ? unit.sold : null, // phones are counted from the sale
+        };
         const result = judgeScans(unit.scans.slice(0, i), unit.scans[i], { shop: unit.shop, custody });
         if (result.verdict === 'CLONE_SUSPECTED' || result.verdict === 'DIVERTED') {
           return { label: unit.label, flaggedAt: i + 1, as: result.verdict };

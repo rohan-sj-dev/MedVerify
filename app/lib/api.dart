@@ -122,16 +122,5 @@ class MedVerifyApi {
     return ScanVerdict.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
-  /// Example verdicts, for the example screens on the home page only.
-  Future<ScanVerdict> mockScan(String testCase) async {
-    final res = await _client
-        .get(Uri.parse('$baseUrl/mock/scan?case=$testCase'))
-        .timeout(_timeout);
-    if (res.statusCode != 200) {
-      throw ApiException('Gateway returned ${res.statusCode}', statusCode: res.statusCode);
-    }
-    return ScanVerdict.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
-  }
-
   void close() => _client.close();
 }

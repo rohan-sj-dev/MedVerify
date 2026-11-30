@@ -8,7 +8,7 @@ export const NEXT: Record<UnitStatus, UnitStatus[]> = {
   IN_TRANSIT: ['IN_TRANSIT', 'AT_PHARMACY'],
   AT_PHARMACY: ['DISPENSED', 'SUSPENDED'],
   DISPENSED: ['SUSPENDED'],
-  SUSPENDED: ['AT_PHARMACY', 'DISPENSED'],
+  SUSPENDED: [],
   RECALLED: [],
 };
 

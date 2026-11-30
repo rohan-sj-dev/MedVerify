@@ -126,7 +126,7 @@ export class MedTraceContract extends Contract {
     const senders = new Set<string>();
     for (const serialHash of hashes) {
       const unit = await this.mustGet<Unit>(ctx, 'unit', serialHash);
-      check(unit.pendingTo === actor.id, `unit ${serialHash} was not shipped to you`);
+      this.checkShippedTo(unit, actor);
       const batch = await this.batchOf(ctx, unit, batches);
       check(batch.status === 'ACTIVE', `batch ${batch.batchId} is recalled: do not accept it`);
       check(canMove(unit.status, next), `${unit.status} -> ${next} is not allowed`);
@@ -144,7 +144,12 @@ export class MedTraceContract extends Contract {
   @Transaction()
   async Dispense(ctx: Context, serialHash: string): Promise<void> {
     const actor = this.requireRole(ctx, ['pharmacy']);
-    const unit = await this.ownedUnit(ctx, checkSerialHash(serialHash), actor);
+    const unit = await this.mustGet<Unit>(ctx, 'unit', checkSerialHash(serialHash));
+    check(unit.pendingTo !== actor.id, `unit ${serialHash} was shipped to you but not received yet: receive it first`);
+    check(unit.owner === actor.id, `unit ${serialHash} is not yours`);
+    check(unit.status !== 'DISPENSED', `unit ${serialHash} was already sold`);
+    check(unit.status !== 'SUSPENDED', `unit ${serialHash} is suspended as a possible copy until a regulator reviews it`);
+    
     const batch = await this.mustGet<Batch>(ctx, 'batch', unit.batchId);
     check(batch.status === 'ACTIVE', `batch ${batch.batchId} is recalled`);
     check(batch.expiryDate >= this.today(ctx), `batch ${batch.batchId} expired on ${batch.expiryDate}`);
@@ -273,6 +278,16 @@ export class MedTraceContract extends Contract {
     check(roles.includes(actor.role), `a ${actor.role} may not do this`);
     return actor;
   }
+
+  private checkShippedTo(unit: Unit, actor: Actor): void {
+    if (unit.pendingTo === actor.id) return;
+    const id = `unit ${unit.serialHash}`;
+    if (unit.owner === actor.id) {
+      const onward = unit.pendingTo ? ` and have shipped it on to ${unit.pendingTo.split(':')[1]}` : '';
+      throw new Error(`you already received ${id}${onward}`);
+    }
+    throw new Error(`${id} was not shipped to you`);
+}
 
   private async ownedUnit(ctx: Context, serialHash: string, actor: Actor): Promise<Unit> {
     const unit = await this.mustGet<Unit>(ctx, 'unit', serialHash);

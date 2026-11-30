@@ -98,6 +98,40 @@ test('a pharmacy cannot take stock not shipped to it', async () => {
   await assert.rejects(contract.Receive(PHARM, list(3)), /not shipped to you/);
 });
 
+test('receiving a pack twice says it was already received', async () => {
+  await toPharmacy();
+  await assert.rejects(contract.Receive(PHARM, list(1)), /you already received unit/);
+  await assert.rejects(contract.Receive(PHARM2, list(1)), /not shipped to you/);
+  await contract.Dispense(PHARM, hash(1));
+  await assert.rejects(contract.Receive(PHARM, list(1)), /you already received unit/);
+});
+
+test('a distributor rescanning a pack it shipped on is told so', async () => {
+  const DIST = as('Org1MSP', 'dist-mumbai', 'distributor');
+  await contract.Ship(MFR, list(3), 'Org1MSP:dist-mumbai');
+  await contract.Receive(DIST, list(3));
+  await assert.rejects(contract.Receive(DIST, list(3)), /you already received unit/);
+  await contract.Ship(DIST, list(3), PHARM_ID);
+  await assert.rejects(contract.Receive(DIST, list(3)), /shipped it on to pharm-pune-07/);
+  await contract.Receive(PHARM, list(3));
+});
+
+test('a pack cannot be sold twice, or before it is received', async () => {
+  await contract.Ship(MFR, list(3), PHARM_ID);
+  await assert.rejects(contract.Dispense(PHARM, hash(3)), /receive it first/);
+  await toPharmacy();
+  await contract.Dispense(PHARM, hash(1));
+  await assert.rejects(contract.Dispense(PHARM, hash(1)), /already sold/);
+});
+
+test('a suspended pack cannot be sold until a regulator lifts it', async () => {
+  await toPharmacy();
+  await contract.Suspend(SYSTEM, hash(1), 'seen in two cities');
+  await assert.rejects(contract.Dispense(PHARM, hash(1)), /suspended/);
+  await contract.LiftSuspension(REGULATOR, hash(1));
+  await contract.Dispense(PHARM, hash(1));
+});
+
 test("a pharmacy cannot dispense another pharmacy's unit", async () => {
   await toPharmacy();
   await assert.rejects(contract.Dispense(PHARM2, hash(1)), /is not yours/);

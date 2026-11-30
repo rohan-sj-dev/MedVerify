@@ -201,6 +201,22 @@ export class MedTraceContract extends Contract {
     this.emit(ctx, 'BatchRecalled', { batchId, by: actor.id, reason: why });
   }
 
+  // Only the regulator lifts a recall, whoever made it: a manufacturer cannot
+  // put back on sale a batch the regulator stopped. The packs were never
+  // changed by the recall, so each reads as it was before.
+  @Transaction()
+  async LiftRecall(ctx: Context, batchId: string, reason: string): Promise<void> {
+    const actor = this.requireRole(ctx, ['regulator']);
+    const batch = await this.mustGet<Batch>(ctx, 'batch', checkBatchId(batchId));
+    const why = checkText(reason, 'reason', 200);
+    check(batch.status === 'RECALLED', `batch ${batchId} is not recalled`);
+
+    batch.status = 'ACTIVE';
+    batch.recallReason = null;
+    await this.put(ctx, 'batch', batchId, batch);
+    this.emit(ctx, 'RecallLifted', { batchId, by: actor.id, reason: why });
+  }
+
   @Transaction(false)
   @Returns('string')
   async GetDrug(ctx: Context, gtin: string): Promise<string> {

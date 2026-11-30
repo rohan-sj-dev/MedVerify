@@ -45,7 +45,9 @@ export function createVerifier({ db, narrator, salt, now = () => new Date(), web
       runCheck('ledger', () => ledgerCheck(code, record, isoDay(scannedAt))),
       runCheck('recall', () => recallCheck(db, code, record)),
       runCheck('anomaly', () => anomalyCheck(db, code, record, thisScan, hash)),
-      runCheck('web', () => webCheck(db, code, record, { ...web, phone: device_id, name: printed_name })),
+      // A drug registered on our own ledger is answered by the ledger: the AI
+      // web agent (slow, and limited per day) is only for packs that are not.
+      runCheck('web', () => webCheck(db, code, record, { ...web, agent: record.drug ? null : web.agent, phone: device_id, name: printed_name })),
     ]);
     if (results[0].verdict === 'ERROR') throw new VerificationUnavailable('the registry check failed');
 

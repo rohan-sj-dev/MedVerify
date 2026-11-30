@@ -127,6 +127,27 @@ test('a recall shows on every unit and blocks dispensing', async () => {
   await assert.rejects(contract.Dispense(PHARM, hash(2)), /is recalled/);
 });
 
+test("a manufacturer recalls only its own batches; the regulator recalls any", async () => {
+  await assert.rejects(contract.RecallBatch(MFR2, 'B4471', 'x'), /may not recall B4471/);
+  await contract.RecallBatch(REGULATOR, 'B4471', 'failed assay');
+  assert.equal((await unit(1)).status, 'RECALLED');
+  await assert.rejects(contract.RecallBatch(MFR, 'B4471', 'x'), /already recalled/);
+});
+
+test('only the regulator lifts a recall, and the packs read as before', async () => {
+  await toPharmacy();
+  await contract.RecallBatch(MFR, 'B4471', 'sterility failure');
+  await assert.rejects(contract.LiftRecall(MFR, 'B4471', 'retested'), /manufacturer may not/);
+  await assert.rejects(contract.LiftRecall(PHARM, 'B4471', 'retested'), /pharmacy may not/);
+
+  await contract.LiftRecall(REGULATOR, 'B4471', 'retest passed');
+  assert.equal((await unit(1)).status, 'AT_PHARMACY');
+  assert.equal((await unit(3)).status, 'COMMISSIONED');
+  assert.equal(JSON.parse(await contract.GetBatch(REGULATOR, 'B4471')).status, 'ACTIVE');
+  await contract.Dispense(PHARM, hash(1)); // on sale again
+  await assert.rejects(contract.LiftRecall(REGULATOR, 'B4471', 'x'), /is not recalled/);
+});
+
 test('an expired pack cannot be dispensed', async () => {
   await contract.CreateBatch(MFR, 'B3302', GTIN, '2025-01-31', '2026-06-30');
   await contract.CommissionUnits(MFR, 'B3302', list(20));

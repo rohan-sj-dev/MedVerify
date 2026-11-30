@@ -146,9 +146,11 @@ class StaffActions {
         (tx) => '${codes.length} pack${codes.length == 1 ? '' : 's'} shipped to ${to.name}.\n\n${_tx(tx)}');
   }
 
+  /// A manufacturer recalls its own batches; a regulator, any batch.
   Future<void> recall(BuildContext context) async {
+    final regulator = api.user?.role == 'regulator';
     final v = await _form(context, 'Recall a batch', [
-      _Field('batch', 'Batch number', hint: 'D1'),
+      _Field('batch', regulator ? 'Batch number (any manufacturer)' : 'Batch number (one you made)', hint: 'D1'),
       _Field('reason', 'Reason', hint: 'Failed dissolution test'),
     ], submit: 'Recall');
     if (v == null || !context.mounted) return;
@@ -156,7 +158,7 @@ class StaffActions {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Recall batch ${v['batch']}?'),
-        content: const Text('This cannot be undone.'),
+        content: const Text('Every pack of it will scan as recalled. Only the regulator can lift a recall.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Recall')),
@@ -165,6 +167,29 @@ class StaffActions {
     );
     if (sure != true || !context.mounted) return;
     await _write(context, () => api.recall(v['batch']!, v['reason']!), (tx) => 'Batch ${v['batch']} is recalled.\n\n${_tx(tx)}');
+  }
+
+  /// Regulator only: puts a recalled batch back on sale, with the reason on the ledger.
+  Future<void> liftRecall(BuildContext context) async {
+    final v = await _form(context, 'Lift a recall', [
+      _Field('batch', 'Batch number', hint: 'D1'),
+      _Field('reason', 'Reason', hint: 'Retest passed'),
+    ], submit: 'Lift recall');
+    if (v == null || !context.mounted) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Lift the recall of batch ${v['batch']}?'),
+        content: const Text('Its packs will scan as they did before the recall, and can be sold again.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Lift recall')),
+        ],
+      ),
+    );
+    if (sure != true || !context.mounted) return;
+    await _write(context, () => api.liftRecall(v['batch']!, v['reason']!),
+        (tx) => 'The recall of batch ${v['batch']} is lifted.\n\n${_tx(tx)}');
   }
 
   // ---------------------------------------------- distributor, pharmacy

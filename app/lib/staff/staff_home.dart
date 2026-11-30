@@ -3,7 +3,7 @@
 ///   manufacturer  register drugs, create batches, make packs, ship, recall
 ///   distributor   receive, ship
 ///   pharmacy      receive, sell
-///   regulator     review suspended packs, recall
+///   regulator     review suspended packs, recall any batch, lift a recall
 ///
 /// Everyone can look a pack up. The server checks the role again, and the
 /// chaincode a third time, so these menus are a convenience, not the rule.
@@ -145,6 +145,7 @@ class StaffHome extends StatelessWidget {
       'regulator' => [
           (label: 'Suspended packs', icon: Icons.pause_circle_outline, run: a.suspensions),
           recall,
+          (label: 'Lift a recall', icon: Icons.restore, run: a.liftRecall),
           lookUp,
           activity,
         ],

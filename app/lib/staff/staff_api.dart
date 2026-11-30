@@ -104,6 +104,7 @@ class ActivityEntry {
     this.actorName,
     this.actorMsp,
     this.endorsedBy = const [],
+    this.batches = const [],
     this.valid = true,
   });
 
@@ -115,6 +116,7 @@ class ActivityEntry {
   final String? actorName;
   final String? actorMsp;
   final List<String> endorsedBy; // organisations whose peers endorsed it
+  final List<String> batches; // the batches it touched
   final bool valid; // false: the peers rejected it at validation, so it changed nothing
 
   factory ActivityEntry.fromJson(Map<String, dynamic> json) => ActivityEntry(
@@ -126,6 +128,7 @@ class ActivityEntry {
         actorName: json['actor_name'] as String?,
         actorMsp: json['actor_msp'] as String?,
         endorsedBy: ((json['endorsed_by'] as List?) ?? const []).cast<String>(),
+        batches: ((json['batches'] as List?) ?? const []).cast<String>(),
         valid: json['valid'] as bool? ?? true,
       );
 }
@@ -224,6 +227,10 @@ class StaffApi {
   Future<String> recall(String batchId, String reason) async =>
       (await _send('POST', '/batches/${Uri.encodeComponent(batchId)}/recall', {'reason': reason}))['tx_id'] as String;
 
+  /// Regulator only: puts a recalled batch back on sale.
+  Future<String> liftRecall(String batchId, String reason) async =>
+      (await _send('POST', '/batches/${Uri.encodeComponent(batchId)}/lift-recall', {'reason': reason}))['tx_id'] as String;
+
   // ------------------------------------------------- distributor, pharmacy
 
   Future<String> receive(List<String> codes) async => (await _send('POST', '/receive', {'codes': codes}))['tx_id'] as String;
@@ -242,12 +249,19 @@ class StaffApi {
     return (json['businesses'] as List).map((b) => Business.fromJson(b as Map<String, dynamic>)).toList();
   }
 
-  /// The newest transactions, or those before `before`. Also says which ledger: fabric or local-chaincode.
-  Future<(String, List<ActivityEntry>)> activity({DateTime? before, int limit = 50}) async {
-    final query = 'limit=$limit${before == null ? '' : '&before=${Uri.encodeQueryComponent(before.toUtc().toIso8601String())}'}';
+  /// The newest transactions this business may see, or those before `before`;
+  /// only one batch's when `batch` is given. Also says which ledger (fabric or
+  /// local-chaincode) and, in words, what this business is shown.
+  Future<({String ledger, String? scope, List<ActivityEntry> entries})> activity(
+      {DateTime? before, String? batch, int limit = 50}) async {
+    final query = [
+      'limit=$limit',
+      if (before != null) 'before=${Uri.encodeQueryComponent(before.toUtc().toIso8601String())}',
+      if (batch != null && batch.isNotEmpty) 'batch=${Uri.encodeQueryComponent(batch)}',
+    ].join('&');
     final json = await _send('GET', '/ledger/activity?$query');
     final entries = (json['entries'] as List).map((e) => ActivityEntry.fromJson(e as Map<String, dynamic>)).toList();
-    return (json['ledger'] as String, entries);
+    return (ledger: json['ledger'] as String, scope: json['scope'] as String?, entries: entries);
   }
 
   // -------------------------------------------------------------- regulator

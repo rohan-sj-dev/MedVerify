@@ -1,6 +1,10 @@
 /// What happened on the ledger, newest first: who did what, in which
 /// transaction and block, and which organisations' peers endorsed it.
 ///
+/// Each business sees its own part (the server decides): a manufacturer its
+/// batches' whole history, a distributor or pharmacy the transactions it took
+/// part in, the regulator everything. Any of them can search by batch.
+///
 /// On Fabric a write counts only once peers of enough organisations ran the
 /// chaincode and signed the same result (the endorsement policy: here, 2 of
 /// the 3), so "endorsed by" shows that agreement for each transaction.
@@ -22,6 +26,9 @@ class ActivityScreen extends StatefulWidget {
 
 class _ActivityScreenState extends State<ActivityScreen> {
   final _entries = <ActivityEntry>[];
+  final _search = TextEditingController();
+  String? _batch; // the batch searched for, or null for all
+  String? _scope; // what this business is shown, in words
   String? _error;
   bool _loading = false;
   bool _more = true; // an older page may exist
@@ -34,6 +41,18 @@ class _ActivityScreenState extends State<ActivityScreen> {
     _load(fresh: true);
   }
 
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _find(String text) {
+    final batch = text.trim().toUpperCase();
+    _batch = batch.isEmpty ? null : batch;
+    _load(fresh: true);
+  }
+
   Future<void> _load({bool fresh = false}) async {
     if (_loading) return;
     setState(() {
@@ -41,12 +60,14 @@ class _ActivityScreenState extends State<ActivityScreen> {
       _error = null;
     });
     try {
-      final (_, page) = await widget.api.activity(before: fresh || _entries.isEmpty ? null : _entries.last.at, limit: _pageSize);
+      final page = await widget.api.activity(
+          before: fresh || _entries.isEmpty ? null : _entries.last.at, batch: _batch, limit: _pageSize);
       if (!mounted) return;
       setState(() {
         if (fresh) _entries.clear();
-        _entries.addAll(page);
-        _more = page.length == _pageSize;
+        _entries.addAll(page.entries);
+        _scope = page.scope;
+        _more = page.entries.length == _pageSize;
       });
     } on ApiException catch (err) {
       if (mounted) setState(() => _error = err.message);
@@ -67,6 +88,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
     'Suspended': Icons.pause_circle_outline,
     'SuspensionLifted': Icons.play_circle_outline,
     'BatchRecalled': Icons.report_outlined,
+    'RecallLifted': Icons.restore,
   };
 
   static String _when(DateTime at) {
@@ -110,7 +132,11 @@ class _ActivityScreenState extends State<ActivityScreen> {
                   ])),
                   const SizedBox(height: 4),
                   Text(
-                    '${_when(e.at)}${e.actorMsp == null ? '' : '  ·  ${_org(e.actorMsp!)}'}',
+                    [
+                      _when(e.at),
+                      if (e.actorMsp != null) _org(e.actorMsp!),
+                      if (e.batches.isNotEmpty) 'batch ${e.batches.join(', ')}',
+                    ].join('  ·  '),
                     style: const TextStyle(fontSize: 12, color: Color(0xFF78858F)),
                   ),
                   Text(proof, style: const TextStyle(fontSize: 11.5, color: Color(0xFF78858F), fontFamily: 'monospace')),
@@ -141,13 +167,47 @@ class _ActivityScreenState extends State<ActivityScreen> {
         child: ListView(
           padding: const EdgeInsets.all(12),
           children: [
+            TextField(
+              controller: _search,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.search,
+              onSubmitted: _find,
+              decoration: InputDecoration(
+                labelText: 'Search by batch',
+                hintText: 'e.g. B1',
+                prefixIcon: const Icon(Icons.search),
+                border: const OutlineInputBorder(),
+                isDense: true,
+                suffixIcon: _batch == null
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: 'Show all',
+                        onPressed: () {
+                          _search.clear();
+                          _find('');
+                        },
+                      ),
+              ),
+            ),
+            if (_scope != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+                child: Text(_batch == null ? _scope! : '$_scope: batch $_batch',
+                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF55636E))),
+              ),
+            const SizedBox(height: 4),
             if (_error != null)
               Card(
                 color: const Color(0xFFF7E4E0),
                 child: Padding(padding: const EdgeInsets.all(14), child: Text(_error!)),
               ),
             if (_entries.isEmpty && !_loading && _error == null)
-              const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Nothing on the ledger yet.'))),
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                    child: Text(_batch == null ? 'Nothing on the ledger for you yet.' : 'Nothing you can see for batch $_batch.')),
+              ),
             for (final e in _entries) _entry(e),
             if (_loading)
               const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))
